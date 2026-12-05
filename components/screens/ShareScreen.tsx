@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useRoute } from '@react-navigation/native';
+import { useRouter } from 'expo-router';
 import { StyleSheet, View, ScrollView, Alert, Platform, Pressable, useWindowDimensions } from 'react-native';
 import { Image } from 'expo-image';
 import * as DocumentPicker from 'expo-document-picker';
@@ -16,6 +17,9 @@ import { extractRecordDate, calculateDistance, calculateDuration, validateAndFix
 import Redirector from "../Redirector";
 import { DOMParser } from '@xmldom/xmldom';
 import { downloadFile } from '../../utils/FileHelper';
+import PageHeading from '../PageHeading';
+import { layout } from '../designTokens';
+import RoutePreview from '../RoutePreview';
 
 // ... RouteData type definitions
 type RouteData = {
@@ -57,10 +61,11 @@ const initialRouteData: RouteData = {
 };
 
 export default function ShareScreen() {
+  const router = useRouter();
   const theme = useTheme();
   const { width } = useWindowDimensions();
-  const isDesktop = width >= 1024;
-  const contentMaxWidth = isDesktop ? 1000 : 800; // Slightly tighter for form content
+  const isDesktop = width >= layout.desktop;
+  const contentMaxWidth = isDesktop ? 1000 : layout.reading;
 
   const [routeData, setRouteData] = React.useState<RouteData>(initialRouteData);
   const [githubToken, setGithubToken] = useState<string | null>(null);
@@ -221,6 +226,7 @@ export default function ShareScreen() {
   const handleSubmit = async () => {
     setSubmitDialogVisible(false);
     setIsProcessing(true);
+    let submitted = false;
     try {
       if (routeData.geojsonData === null ||
         routeData.date === null ||
@@ -257,28 +263,15 @@ export default function ShareScreen() {
         end_point: routeData.end_point
       }, githubToken);
 
+      submitted = true;
       onToggleSnackBar(i18n.t('share_submit_confirmed'));
     } catch (error) {
       console.error("Error:", error);
-      onToggleSnackBar("Upload failed: " + error.message);
+      onToggleSnackBar(`${i18n.t('share_upload_failed')} ${error instanceof Error ? error.message : ''}`.trim());
     } finally {
       setIsProcessing(false);
-      // reset input
-      setRouteData({
-        name: '',
-        type: 'hiking',
-        difficulty: 'easy',
-        date: null,
-        distance_km: null,
-        duration_hour: null,
-        description: '',
-        fileInfo: null,
-        originFileName: null,
-        geojsonData: null,
-        coverimg: '',
-        imgUri: null,
-        geojson: '',
-      });
+      // Keep the user's route and edits available for retry after any upload failure.
+      if (submitted) setRouteData({ ...initialRouteData });
     }
   }
 
@@ -287,10 +280,7 @@ export default function ShareScreen() {
     message: '',
   });
 
-  const onToggleSnackBar = (message) => setSnackbar({
-    isVisible: !snackbar.isVisible,
-    message: message
-  });
+  const onToggleSnackBar = (message) => setSnackbar({ isVisible: Boolean(message), message });
 
   const route = useRoute();
   useEffect(() => {
@@ -319,7 +309,6 @@ export default function ShareScreen() {
       <Surface style={[styles.headerContainer, { backgroundColor: theme.colors.surface }]} elevation={2}>
         <View style={[styles.headerContent, { maxWidth: contentMaxWidth }]}>
           <Appbar.Header style={{ backgroundColor: 'transparent', elevation: 0 }}>
-            <Appbar.Content title={i18n.t('title_share')} />
             {routeData.geojsonData && (
               <Menu
                 visible={menuVisible}
@@ -329,29 +318,32 @@ export default function ShareScreen() {
                 <Menu.Item onPress={() => handleDownload('kml')} title={i18n.t('share_download_kmlfile')} />
               </Menu>
             )}
-            <Appbar.Action icon="github" color={githubToken ? theme.colors.primary : theme.colors.outline} />
+            <Appbar.Action icon="github" color={githubToken ? theme.colors.primary : theme.colors.outline} accessibilityLabel={i18n.t('setting_account')} onPress={() => router.push('/app/setting')} />
           </Appbar.Header>
         </View>
       </Surface>
 
       <ScrollView contentContainerStyle={{ alignItems: 'center', paddingBottom: 100 }}>
         <View style={{ width: '100%', maxWidth: contentMaxWidth, padding: 16 }}>
+          <PageHeading eyebrow={i18n.t('share_eyebrow')} title={i18n.t('title_share')} subtitle={i18n.t('share_page_intro')} />
 
           {!githubToken && (
-            <Surface style={[styles.sectionCard, { backgroundColor: theme.colors.errorContainer, marginBottom: 20 }]} elevation={1}>
-              <View style={{ padding: 16, alignItems: 'center' }}>
-                <Text variant="bodyLarge" style={{ color: theme.colors.onErrorContainer, fontWeight: 'bold', textAlign: 'center' }}>
+            <Surface style={[styles.sectionCard, { backgroundColor: theme.colors.secondaryContainer, marginBottom: 20 }]} elevation={0}>
+              <View style={{ padding: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                <IconButton icon="github" iconColor={theme.colors.onSecondaryContainer} />
+                <Text variant="bodyMedium" style={{ color: theme.colors.onSecondaryContainer, fontWeight: '600', flex: 1 }}>
                   {i18n.t('share_require_github_connection')}
                 </Text>
+                <Button mode="contained" compact onPress={() => router.push('/app/setting')}>{i18n.t('setting_connect_btn')}</Button>
               </View>
             </Surface>
           )}
 
-          <View pointerEvents={!githubToken ? 'none' : 'auto'} style={{ opacity: !githubToken ? 0.5 : 1 }}>
+          <View>
             {/* SECTION 1: UPLOAD */}
-            <Surface style={[styles.sectionCard, { backgroundColor: theme.colors.surface }]} elevation={1}>
+            <Surface style={[styles.sectionCard, { backgroundColor: theme.colors.surface, borderColor: theme.colors.outlineVariant }]} elevation={0}>
             <View style={[styles.sectionHeader, { borderBottomColor: theme.colors.outlineVariant }]}>
-              <Text variant="titleMedium" style={{ fontWeight: 'bold', color: theme.colors.primary }}>1. {i18n.t('share_upload_file') || 'Upload & Media'}</Text>
+              <Text variant="titleMedium" style={{ fontWeight: 'bold', color: theme.colors.onSurface }}>1. {i18n.t('share_upload_file')}</Text>
             </View>
 
             <View style={styles.uploadRow}>
@@ -379,20 +371,26 @@ export default function ShareScreen() {
                   ) : (
                     <View style={{ alignItems: 'center' }}>
                       <IconButton icon="image-plus" size={40} iconColor={theme.colors.outline} />
-                      <Text variant="bodyMedium" style={{ color: theme.colors.outline }}>{i18n.t('share_upload_img')}</Text>
+                      <Text variant="bodyMedium" style={{ color: theme.colors.outline }}>{i18n.t('share_upload_img')} · {i18n.t('optional')}</Text>
                     </View>
                   )}
                 </View>
               </Pressable>
             </View>
+            {routeData.geojsonData && (
+              <View style={{ paddingHorizontal: 16, paddingBottom: 16, gap: 8 }}>
+                <Text variant="titleSmall" style={{ fontWeight: '700' }}>{i18n.t('detail_route_preview')}</Text>
+                <RoutePreview geojson={routeData.geojsonData} />
+              </View>
+            )}
           </Surface>
 
 
           {/* SECTION 2: STATS */}
-          <Surface style={[styles.sectionCard, { backgroundColor: theme.colors.surface }]} elevation={1}>
+          <Surface style={[styles.sectionCard, { backgroundColor: theme.colors.surface, borderColor: theme.colors.outlineVariant }]} elevation={0}>
             <View style={[styles.sectionHeader, { borderBottomColor: theme.colors.outlineVariant }]}>
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                <Text variant="titleMedium" style={{ fontWeight: 'bold', color: theme.colors.primary }}>2. {i18n.t('share_course_desc') || 'Details'}</Text>
+                <Text variant="titleMedium" style={{ fontWeight: 'bold', color: theme.colors.onSurface }}>2. {i18n.t('share_course_desc')}</Text>
                 <Button mode="text" compact onPress={() => setDashEditModalVisible(true)} disabled={!routeData.geojsonData}>
                   {i18n.t('edit')}
                 </Button>
@@ -408,9 +406,9 @@ export default function ShareScreen() {
           </Surface>
 
           {/* SECTION 3: CATEGORY & TITLE */}
-          <Surface style={[styles.sectionCard, { backgroundColor: theme.colors.surface }]} elevation={1}>
+          <Surface style={[styles.sectionCard, { backgroundColor: theme.colors.surface, borderColor: theme.colors.outlineVariant }]} elevation={0}>
             <View style={[styles.sectionHeader, { borderBottomColor: theme.colors.outlineVariant }]}>
-              <Text variant="titleMedium" style={{ fontWeight: 'bold', color: theme.colors.primary }}>3. {i18n.t('share_course_name') || 'Classification'}</Text>
+              <Text variant="titleMedium" style={{ fontWeight: 'bold', color: theme.colors.onSurface }}>3. {i18n.t('share_course_name')}</Text>
             </View>
             <View style={{ padding: 16 }}>
               <Text variant="labelMedium" style={{ marginBottom: 8, color: theme.colors.secondary }}>{i18n.t('label_type')}</Text>
@@ -422,10 +420,10 @@ export default function ShareScreen() {
           </Surface>
 
           {/* SECTION 4: DESCRIPTION */}
-          <Surface style={[styles.sectionCard, { backgroundColor: theme.colors.surface }]} elevation={1}>
+          <Surface style={[styles.sectionCard, { backgroundColor: theme.colors.surface, borderColor: theme.colors.outlineVariant }]} elevation={0}>
             <View style={[styles.sectionHeader, { borderBottomColor: theme.colors.outlineVariant }]}>
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                <Text variant="titleMedium" style={{ fontWeight: 'bold', color: theme.colors.primary }}>4. {i18n.t('share_detailed_info') || 'Detailed Info'}</Text>
+                <Text variant="titleMedium" style={{ fontWeight: 'bold', color: theme.colors.onSurface }}>4. {i18n.t('share_detailed_info')}</Text>
                 <IconButton icon="pencil-outline" size={20} onPress={() => setDescEditModalVisible(true)} />
               </View>
             </View>
@@ -454,14 +452,15 @@ export default function ShareScreen() {
       <DescEditModal isVisible={descEditModalVisible} setVisible={setDescEditModalVisible} routeData={routeData} updateRouteData={updateRouteData} />
 
       {/* Responsive FAB Container */}
-      {(routeData.geojsonData && githubToken && routeData.name) ? (
+      {(routeData.geojsonData && routeData.name) ? (
         <View pointerEvents="box-none" style={[styles.fabContainer, { maxWidth: contentMaxWidth }]}>
           <FAB
             icon="send"
-            label={i18n.t('share_submit') || "Submit"}
+            label={githubToken ? i18n.t('share_submit') : i18n.t('share_connect_to_submit')}
             style={[styles.fab, { backgroundColor: theme.colors.primary }]}
             color={theme.colors.onPrimary}
-            onPress={() => setSubmitDialogVisible(true)}
+            disabled={isProcessing}
+            onPress={() => githubToken ? setSubmitDialogVisible(true) : router.push('/app/setting')}
           />
         </View>
       ) : null}
@@ -485,13 +484,14 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
   },
   sectionCard: {
-    borderRadius: 16,
-    marginBottom: 20,
+    borderRadius: 20,
+    borderWidth: StyleSheet.hairlineWidth,
+    marginBottom: 16,
     overflow: 'hidden',
   },
   sectionHeader: {
-    paddingHorizontal: 16,
-    paddingVertical: 12,
+    paddingHorizontal: 18,
+    paddingVertical: 14,
     borderBottomWidth: 1,
   },
   uploadRow: {
@@ -599,12 +599,13 @@ const RouteDifficultButtons = ({ routeData, updateRouteData }) => {
 
 
 const DescEditModal = ({ isVisible, setVisible, routeData, updateRouteData }) => {
+  const theme = useTheme();
   const styles = StyleSheet.create({
     containerStyle: {
       alignSelf: 'center',
       width: '90%',
       maxWidth: 600,
-      backgroundColor: 'white',
+      backgroundColor: theme.colors.surface,
       padding: 24,
       borderRadius: 16,
       height: '60%'
@@ -630,12 +631,13 @@ const DescEditModal = ({ isVisible, setVisible, routeData, updateRouteData }) =>
 };
 
 const DashEditModal = ({ isVisible, setVisible, routeData, updateRouteData }) => {
+  const theme = useTheme();
   const styles = StyleSheet.create({
     containerStyle: {
       alignSelf: 'center',
       width: '90%',
       maxWidth: 500,
-      backgroundColor: 'white',
+      backgroundColor: theme.colors.surface,
       padding: 24,
       borderRadius: 16
     },

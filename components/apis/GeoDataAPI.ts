@@ -5,10 +5,6 @@ type TimedFeature = Feature<LineString, { coordTimes?: string[] }>;
 
 type AnyFeature = FeatureCollection['features'][number];
 
-const isLineStringFeature = (feature: AnyFeature): feature is Feature<LineString> => {
-  return feature.geometry?.type === 'LineString';
-};
-
 export const extractRecordDate = (geojson: FeatureCollection): Date | null => {
   const match = /\d{4}-\d{2}-\d{2}/.exec(JSON.stringify(geojson));
   if (match && match.length > 0) {
@@ -19,10 +15,10 @@ export const extractRecordDate = (geojson: FeatureCollection): Date | null => {
 
 export const calculateDistance = (geojson: FeatureCollection): number => {
   let totalDistance = 0;
-  const pathFeatures = geojson.features.filter(isLineStringFeature);
-
-  pathFeatures.forEach((feature) => {
-    totalDistance += turf.length(feature, { units: 'kilometers' });
+  geojson.features.forEach((feature) => {
+    if (feature.geometry?.type === 'LineString' || feature.geometry?.type === 'MultiLineString') {
+      totalDistance += turf.length(feature, { units: 'kilometers' });
+    }
   });
 
   return parseFloat(totalDistance.toFixed(1));

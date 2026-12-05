@@ -1,22 +1,80 @@
-import React from 'react';
-import { Platform } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { Platform, useWindowDimensions, View } from 'react-native';
 import { Tabs } from 'expo-router/tabs';
+import { IconButton, Surface, useTheme } from 'react-native-paper';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import i18n from '../../../components/i18n/i18n';
 import { useLanguage } from '../../../components/i18n/LanguageContext';
+import { readData, storeData } from '../../../components/apis/StorageAPI';
 
 export default function TabLayout() {
   const { locale } = useLanguage();
+  const theme = useTheme();
+  const { width } = useWindowDimensions();
+  const isWide = width >= 1100;
+  const [isRailCollapsed, setIsRailCollapsed] = useState(false);
+  const railWidth = isWide ? (isRailCollapsed ? 64 : 156) : undefined;
+
+  useEffect(() => {
+    void readData('nav-rail-collapsed').then((value) => setIsRailCollapsed(value === 'true'));
+  }, []);
+
+  const toggleRail = () => {
+    const next = !isRailCollapsed;
+    setIsRailCollapsed(next);
+    void storeData('nav-rail-collapsed', String(next));
+  };
+
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof document === 'undefined') return;
+    const focusStyle = document.createElement('style');
+    focusStyle.textContent = `
+      [role="tablist"] [role="tab"]:focus { outline: 2px solid ${theme.colors.primary}; outline-offset: 1px; border-radius: 14px; }
+      ${isRailCollapsed ? '[role="tablist"] [role="tab"] { box-sizing: border-box; width: 48px !important; height: 48px !important; min-height: 48px !important; padding: 0 !important; justify-content: center !important; margin-left: auto !important; margin-right: auto !important; border-radius: 14px !important; }' : ''}
+    `;
+    document.head.appendChild(focusStyle);
+    return () => focusStyle.remove();
+  }, [isRailCollapsed, theme.colors.primary]);
 
   return (
+    <View style={{ flex: 1 }}>
     <Tabs
       key={locale}
       screenOptions={{
         headerShown: false,
+        tabBarPosition: isWide ? 'left' : 'bottom',
+        tabBarShowLabel: !isWide || !isRailCollapsed,
+        // Keep React Navigation's active surface aligned with the Paper theme.
+        // Its default web sidebar surface is blue while the app brand is green.
+        tabBarActiveTintColor: theme.colors.onPrimaryContainer,
+        tabBarActiveBackgroundColor: theme.colors.primaryContainer,
+        tabBarInactiveBackgroundColor: 'transparent',
+        tabBarInactiveTintColor: theme.colors.onSurfaceVariant,
+        tabBarLabelPosition: isWide ? 'beside-icon' : 'below-icon',
+        tabBarLabelStyle: { fontSize: 12, fontWeight: '600' },
+        tabBarItemStyle: {
+          borderRadius: 12,
+          marginHorizontal: isWide ? 4 : 0,
+          marginVertical: isWide ? 3 : 0,
+        },
         tabBarStyle: {
-          height: Platform.OS === 'ios' ? 95 : 70,
-          paddingBottom: Platform.OS === 'ios' ? 30 : 10,
-          paddingTop: 10,
+          width: railWidth,
+          // React Navigation enforces a wide minimum for horizontal sidebar labels.
+          // Override it so the collapsed icon rail can actually shrink.
+          minWidth: railWidth,
+          height: isWide ? '100%' : Platform.OS === 'ios' ? 92 : 72,
+          paddingStart: isWide ? (isRailCollapsed ? 0 : 8) : 4,
+          paddingEnd: isWide ? (isRailCollapsed ? 0 : 8) : 4,
+          paddingBottom: isWide ? 16 : Platform.OS === 'ios' ? 28 : 8,
+          // Keep the toggle in its own header area above the first navigation item.
+          paddingTop: isWide ? 64 : 8,
+          backgroundColor: theme.colors.surface,
+          borderTopColor: isWide ? 'transparent' : theme.colors.outlineVariant,
+          borderTopWidth: isWide ? 0 : 1,
+          borderRightColor: theme.colors.outlineVariant,
+          borderRightWidth: isWide ? 1 : 0,
+          elevation: 0,
+          shadowOpacity: 0,
         },
       }}
     >
@@ -66,5 +124,20 @@ export default function TabLayout() {
         }}
       />
     </Tabs>
+    {isWide ? (
+      <Surface
+        elevation={2}
+        style={{ position: 'absolute', zIndex: 20, top: 12, left: ((railWidth ?? 0) - 34) / 2, width: 34, height: 34, borderRadius: 17, backgroundColor: theme.colors.surface }}
+      >
+        <IconButton
+          icon={isRailCollapsed ? 'chevron-right' : 'chevron-left'}
+          size={18}
+          style={{ margin: 0, width: 34, height: 34 }}
+          accessibilityLabel={i18n.t(isRailCollapsed ? 'nav_expand' : 'nav_collapse')}
+          onPress={toggleRail}
+        />
+      </Surface>
+    ) : null}
+    </View>
   );
 }

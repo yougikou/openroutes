@@ -1,12 +1,11 @@
 import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react';
-import { View, StyleSheet, Platform, Linking, Alert } from 'react-native';
-import { ActivityIndicator, FAB, Text, useTheme } from 'react-native-paper';
-import { useRouter } from 'expo-router';
+import { View, StyleSheet, Platform } from 'react-native';
+import { ActivityIndicator, FAB, Text, useTheme, Snackbar, Surface } from 'react-native-paper';
 import * as Location from 'expo-location';
-import { convertBlobUrlToRawUrl } from '../../utils/url';
 import MapRouteCard from '../MapRouteCard';
 import MapFilterBar from '../MapFilterBar';
 import { FilterState, filterRoutes } from '../../utils/filterUtils';
+import i18n from '../i18n/i18n';
 
 // Only import Leaflet modules on Web
 let MapContainer: any, TileLayer: any, Marker: any, Popup: any, useMap: any, useMapEvents: any, L: any;
@@ -178,27 +177,18 @@ const UserLocationMarker = ({ userLocation, heading, visible }: { userLocation: 
   );
 };
 
-const InitialMapFocus = ({ location, setHasFlown }: { location: Location.LocationObject, setHasFlown: (v: boolean) => void }) => {
+const RouteExtentFocus = ({ features }: { features: any[] }) => {
     const map = useMap();
+    const hasFitted = useRef(false);
     useEffect(() => {
-        if (location) {
-            // Calculate bounds for ~100km radius (approx +/- 0.9 deg lat)
-            const lat = location.coords.latitude;
-            const lng = location.coords.longitude;
-            const latDelta = 0.9;
-            // Longitude delta depends on latitude: delta = 0.9 / cos(lat)
-            // Use Math.max to avoid division by zero or extreme values
-            const lngDelta = 0.9 / Math.max(0.1, Math.cos(lat * (Math.PI / 180)));
-
-            const bounds = [
-                [lat - latDelta, lng - lngDelta],
-                [lat + latDelta, lng + lngDelta]
-            ];
-
-            map.fitBounds(bounds as any);
-            setHasFlown(true);
+        if (!features.length || !L || hasFitted.current) return;
+        const points = features.flatMap((feature) => feature.geometry?.type === 'Point' ? [[feature.geometry.coordinates[1], feature.geometry.coordinates[0]]] : []);
+        if (points.length) {
+            const bounds = L.latLngBounds(points);
+            if (bounds.isValid()) map.fitBounds(bounds, { padding: [40, 40], maxZoom: 8 });
+            hasFitted.current = true;
         }
-    }, [location, map, setHasFlown]);
+    }, [features, map]);
     return null;
 };
 
@@ -213,7 +203,6 @@ const MapClickHandler = ({ onClick }: { onClick: () => void }) => {
 
 const WorldMapScreen: React.FC = () => {
   const theme = useTheme();
-  const router = useRouter();
   const [userLocation, setUserLocation] = useState<Location.LocationObject | null>(null);
   const [heading, setHeading] = useState<number | null>(null);
   const [geoData, setGeoData] = useState<any>(null);
@@ -221,6 +210,7 @@ const WorldMapScreen: React.FC = () => {
   const [mapInstance, setMapInstance] = useState<any>(null);
   const [hasFlownToUser, setHasFlownToUser] = useState(false);
   const [isLocating, setIsLocating] = useState(false);
+  const [message, setMessage] = useState('');
   const [selectedRoutes, setSelectedRoutes] = useState<any[]>([]);
   const [filterVisible, setFilterVisible] = useState(false);
   const [filters, setFilters] = useState<FilterState>({
@@ -275,55 +265,6 @@ const WorldMapScreen: React.FC = () => {
     }
   }, []);
 
-  // Track User Location (Background/Auto)
-  useEffect(() => {
-    let subscription: Location.LocationSubscription | null = null;
-    let watchId: number | null = null;
-
-    const startTrackingNative = async () => {
-      try {
-        const { status } = await Location.requestForegroundPermissionsAsync();
-        if (status !== 'granted') return;
-        subscription = await Location.watchPositionAsync(
-          { accuracy: Location.Accuracy.High, timeInterval: 1000, distanceInterval: 1 },
-          (location) => setUserLocation(location)
-        );
-      } catch (err) {
-        console.warn('Location tracking error:', err);
-      }
-    };
-
-    if (Platform.OS === 'web') {
-      if (typeof navigator !== 'undefined' && navigator.geolocation) {
-        watchId = navigator.geolocation.watchPosition(
-          (position) => {
-            setUserLocation({
-              coords: {
-                latitude: position.coords.latitude,
-                longitude: position.coords.longitude,
-                altitude: position.coords.altitude,
-                accuracy: position.coords.accuracy,
-                altitudeAccuracy: position.coords.altitudeAccuracy,
-                heading: position.coords.heading,
-                speed: position.coords.speed,
-              },
-              timestamp: position.timestamp,
-            });
-          },
-          (error) => console.warn('Geolocation error:', error),
-          { enableHighAccuracy: true, maximumAge: 0 }
-        );
-      }
-    } else {
-      startTrackingNative();
-    }
-
-    return () => {
-      if (watchId !== null) navigator.geolocation.clearWatch(watchId);
-      if (subscription) subscription.remove();
-    };
-  }, []);
-
   const handleOrientation = useCallback((event: DeviceOrientationEvent) => {
     let compass = 0;
     const iOS = event as DeviceOrientationEventiOS;
@@ -360,14 +301,13 @@ const WorldMapScreen: React.FC = () => {
     if (Platform.OS !== 'web') return;
 
     setIsLocating(true);
-    // Prevent InitialMapFocus from interfering if it hasn't run yet
     setHasFlownToUser(true);
 
     handleEnableCompass();
     try {
       const { status } = await Location.requestForegroundPermissionsAsync();
       if (status !== 'granted') {
-        window.alert('Permission to access location was denied');
+        setMessage(i18n.t('map_location_denied'));
         setIsLocating(false);
         return;
       }
@@ -399,7 +339,7 @@ const WorldMapScreen: React.FC = () => {
       }
     } catch (err) {
       console.warn(err);
-      window.alert('Failed to get current location');
+      setMessage(i18n.t('map_location_error'));
       setIsLocating(false);
     }
   };
@@ -420,11 +360,12 @@ const WorldMapScreen: React.FC = () => {
           setGeoData(data);
       } else {
           console.warn('Failed to fetch routes-index.geojson', res.status);
+          setMessage(i18n.t('map_loading_error'));
       }
 
     } catch (error) {
       console.error('Failed to load routes index:', error);
-      if (Platform.OS === 'web') window.alert('Failed to load routes index');
+      if (Platform.OS === 'web') setMessage(i18n.t('map_loading_error'));
     } finally {
       setLoading(false);
     }
@@ -491,15 +432,14 @@ const WorldMapScreen: React.FC = () => {
     );
   }
 
-  // Tokyo as default center if no user location yet
-  const defaultCenter = [35.6895, 139.6917];
+  const defaultCenter = [20, 0];
 
   return (
     <View style={styles.container}>
        <View style={styles.mapContainer}>
           <MapContainer
             center={defaultCenter}
-            zoom={5}
+            zoom={2}
             style={{ width: '100%', height: '100%' }}
             zoomControl={false}
             ref={setMapInstance}
@@ -513,8 +453,7 @@ const WorldMapScreen: React.FC = () => {
 
             <MapClickHandler onClick={() => setFilterVisible(false)} />
 
-            {/* Auto-center on user location once found (only once) */}
-            {!hasFlownToUser && userLocation && <InitialMapFocus location={userLocation} setHasFlown={setHasFlownToUser} />}
+            {geoData?.features && <RouteExtentFocus features={geoData.features} />}
 
             {geoData && (
                 <MarkerClusterGroup
@@ -551,11 +490,15 @@ const WorldMapScreen: React.FC = () => {
          setVisible={setFilterVisible}
        />
 
+       <Surface style={[styles.routeCountBadge, { backgroundColor: theme.colors.surface }]} elevation={2}>
+         <Text variant="labelLarge" style={{ color: theme.colors.onSurface }}>{filteredRoutes.length} {i18n.t(filteredRoutes.length === 1 ? 'map_route' : 'map_routes')}</Text>
+       </Surface>
+
        <FAB
          icon="crosshairs-gps"
          style={[styles.locateFab, { backgroundColor: theme.colors.surface }]}
          onPress={handleLocateMe}
-         accessibilityLabel="Locate Me"
+         accessibilityLabel={i18n.t('map_locate_me')}
          size="small"
        />
 
@@ -564,12 +507,14 @@ const WorldMapScreen: React.FC = () => {
          style={[styles.reloadFab, { backgroundColor: theme.colors.surface }]}
          onPress={loadRoutesIndex}
          loading={loading}
+         accessibilityLabel={i18n.t('retry')}
          size="small"
        />
 
        {selectedRoutes.length > 0 && (
            <MapRouteCard routes={selectedRoutes} onClose={() => setSelectedRoutes([])} />
        )}
+       <Snackbar visible={Boolean(message)} onDismiss={() => setMessage('')}>{message}</Snackbar>
     </View>
   );
 };
@@ -600,7 +545,8 @@ const styles = StyleSheet.create({
     bottom: 80,
     right: 16,
     zIndex: 10000,
-  }
+  },
+  routeCountBadge: { position: 'absolute', top: 16, right: 16, zIndex: 10000, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 9 },
 });
 
 export default WorldMapScreen;

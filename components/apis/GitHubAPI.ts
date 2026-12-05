@@ -33,6 +33,7 @@ interface IssueReactions {
 }
 
 interface GitHubIssue {
+  html_url: string;
   comments: number;
   comments_url: string;
   created_at: string;
@@ -63,6 +64,7 @@ export interface RouteIssue {
   coverimg: IssueAttachment;
   geojson: IssueAttachment;
   comments_url: string;
+  html_url: string;
   id: number;
   number: number;
   title: string;
@@ -93,6 +95,7 @@ export interface RouteDraft {
 
 export interface RouteFilters {
   [key: string]: string | number | undefined;
+  type?: string;
 }
 
 interface GitHubRelease {
@@ -184,13 +187,14 @@ export const fetchIssues = async (
   });
 
   Object.entries(filters).forEach(([key, value]) => {
-    if (value !== undefined && key !== 'labels') {
+    if (value !== undefined && key !== 'labels' && key !== 'type') {
       searchParams.append(key, String(value));
     }
   });
 
   if (searchQuery && searchQuery.trim().length > 0) {
-    let q = `repo:${owner}/${repo} is:issue label:route ${searchQuery}`;
+    const typeLabel = filters.type ? ` label:${filters.type}` : '';
+    let q = `repo:${owner}/${repo} is:issue label:route${typeLabel} ${searchQuery}`;
     const stateFilter = filters.state;
     if (stateFilter === 'open') {
       q += ' is:open';
@@ -205,7 +209,7 @@ export const fetchIssues = async (
     searchParams.append('q', q);
     url = 'https://api.github.com/search/issues?' + searchParams.toString();
   } else {
-    searchParams.append('labels', 'route');
+    searchParams.append('labels', filters.type ? `route,${filters.type}` : 'route');
     url = 'https://api.github.com/repos/' + owner + '/' + repo + '/issues?' + searchParams.toString();
   }
 
@@ -238,6 +242,7 @@ export const fetchIssues = async (
         coverimg: parseAttachFile(bodyObj.coverimg),
         geojson: parseAttachFile(bodyObj.geojson),
         comments_url: issue.comments_url,
+        html_url: issue.html_url,
         id: issue.id,
         number: issue.number,
         title: issue.title,
@@ -295,6 +300,7 @@ export const fetchIssueById = async (issueNumber: number, token?: string | null)
       coverimg: parseAttachFile(bodyObj.coverimg),
       geojson: parseAttachFile(bodyObj.geojson),
       comments_url: issue.comments_url,
+      html_url: issue.html_url,
       id: issue.id,
       number: issue.number,
       title: issue.title,

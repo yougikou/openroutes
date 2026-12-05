@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { View, StyleSheet, useWindowDimensions, ScrollView, ActivityIndicator, Linking, Platform } from 'react-native';
-import { Appbar, List, useTheme, Surface, Text, Button, Divider, Avatar, Banner, Portal, Dialog, Paragraph } from 'react-native-paper';
+import { List, useTheme, Surface, Text, Button, Divider, Avatar, Banner, Portal, Dialog, Paragraph } from 'react-native-paper';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import i18n from '../i18n/i18n';
 import { readData, deleteData } from '../apis/StorageAPI';
@@ -8,14 +8,17 @@ import { exchangeToken } from '../apis/GitHubAPI';
 import Redirector from '../Redirector';
 import { useLanguage } from '../i18n/LanguageContext';
 import { SUPPORTED_LANGUAGES } from '../i18n/supportedLanguages';
+import { useAppTheme, type ThemePreference } from '../ThemeContext';
+import PageHeading from '../PageHeading';
+import { layout } from '../designTokens';
 
 const GITHUB_CLIENT_ID = 'cd019fec05aa5b74ad81';
 
 const SettingScreen = (): React.ReactElement => {
   const theme = useTheme();
   const { width } = useWindowDimensions();
-  const isDesktop = width >= 1024;
-  const contentMaxWidth = isDesktop ? 800 : '100%';
+  const isDesktop = width >= layout.desktop;
+  const contentMaxWidth = isDesktop ? layout.reading : '100%';
   const router = useRouter();
   const { code } = useLocalSearchParams();
 
@@ -84,30 +87,27 @@ const SettingScreen = (): React.ReactElement => {
   // Adjust container padding based on screen size
   const containerPadding = isDesktop ? 24 : 16;
   const { locale, changeLanguage } = useLanguage();
+  const { preference: themePreference, setPreference: setThemePreference } = useAppTheme();
+  const themeOptions: { value: ThemePreference; label: string }[] = [
+    { value: 'system', label: i18n.t('theme_system') },
+    { value: 'light', label: i18n.t('theme_light') },
+    { value: 'dark', label: i18n.t('theme_dark') },
+  ];
 
   return (
     <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
       <Redirector />
 
-      {/* Header */}
-      <Surface style={[styles.headerContainer, { backgroundColor: theme.colors.surface }]} elevation={2}>
-        <View style={[styles.headerContent, { maxWidth: contentMaxWidth }]}>
-          <Appbar.Header style={{ backgroundColor: 'transparent', elevation: 0 }}>
-            <Appbar.Content title={i18n.t('title_setting')} />
-            <Appbar.Action icon="github" color={githubToken ? theme.colors.primary : theme.colors.outline} />
-          </Appbar.Header>
-        </View>
-      </Surface>
-
       <ScrollView contentContainerStyle={{ alignItems: 'center' }}>
         <View style={{ width: '100%', maxWidth: contentMaxWidth, padding: containerPadding }}>
+          <PageHeading eyebrow={i18n.t('setting_eyebrow')} title={i18n.t('title_setting')} subtitle={i18n.t('setting_page_intro')} />
 
           {/* Error Banner */}
           <Banner
             visible={!!errorMsg}
             actions={[
               {
-                label: 'Dismiss',
+                label: i18n.t('confirm'),
                 onPress: () => setErrorMsg(null),
               },
             ]}
@@ -120,7 +120,7 @@ const SettingScreen = (): React.ReactElement => {
 
           {/* Account Settings Section */}
           <View style={styles.sectionTitleContainer}>
-            <Text variant="titleMedium" style={{ fontWeight: 'bold', color: theme.colors.primary }}>
+            <Text variant="titleMedium" style={{ fontWeight: 'bold', color: theme.colors.onSurface }}>
               {i18n.t('setting_account')}
             </Text>
           </View>
@@ -153,7 +153,29 @@ const SettingScreen = (): React.ReactElement => {
 
           {/* Language Settings Section */}
           <View style={[styles.sectionTitleContainer, { marginTop: 24 }]}>
-            <Text variant="titleMedium" style={{ fontWeight: 'bold', color: theme.colors.primary }}>
+            <Text variant="titleMedium" style={{ fontWeight: 'bold', color: theme.colors.onSurface }}>
+              {i18n.t('theme_appearance')}
+            </Text>
+          </View>
+          <Surface style={[styles.card, { backgroundColor: theme.colors.surface }]} elevation={1}>
+            <List.Accordion
+              title={themeOptions.find((option) => option.value === themePreference)?.label || i18n.t('theme_system')}
+              left={(props) => <List.Icon {...props} icon="theme-light-dark" />}
+            >
+              {themeOptions.map((option) => (
+                <List.Item
+                  key={option.value}
+                  title={option.label}
+                  right={(props) => (option.value === themePreference ? <List.Icon {...props} icon="check" /> : null)}
+                  onPress={() => { void setThemePreference(option.value); }}
+                />
+              ))}
+            </List.Accordion>
+          </Surface>
+
+          {/* Language Settings Section */}
+          <View style={[styles.sectionTitleContainer, { marginTop: 24 }]}>
+            <Text variant="titleMedium" style={{ fontWeight: 'bold', color: theme.colors.onSurface }}>
               {i18n.t('setting_language')}
             </Text>
           </View>
@@ -175,7 +197,7 @@ const SettingScreen = (): React.ReactElement => {
 
           {/* Disclaimer Section */}
           <View style={[styles.sectionTitleContainer, { marginTop: 24 }]}>
-            <Text variant="titleMedium" style={{ fontWeight: 'bold', color: theme.colors.primary }}>
+            <Text variant="titleMedium" style={{ fontWeight: 'bold', color: theme.colors.onSurface }}>
               {i18n.t('disclaimer_title')}
             </Text>
           </View>
@@ -188,7 +210,7 @@ const SettingScreen = (): React.ReactElement => {
 
           {/* App Info Section (Example) */}
           <View style={[styles.sectionTitleContainer, { marginTop: 24 }]}>
-            <Text variant="titleMedium" style={{ fontWeight: 'bold', color: theme.colors.primary }}>
+            <Text variant="titleMedium" style={{ fontWeight: 'bold', color: theme.colors.onSurface }}>
               {i18n.t('setting_about')}
             </Text>
           </View>

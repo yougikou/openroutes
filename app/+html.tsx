@@ -30,8 +30,7 @@ export default function Root({ children }: PropsWithChildren) {
         */}
         <ScrollViewStyleReset />
 
-        {/* Using raw CSS styles as an escape hatch to ensure the background is white */}
-        <style dangerouslySetInnerHTML={{ __html: `body { background-color: #fff; }` }} />
+        <style dangerouslySetInnerHTML={{ __html: `html, body { min-height: 100%; background-color: transparent; }` }} />
       </head>
       <body>{children}</body>
     </html>

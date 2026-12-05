@@ -1,9 +1,8 @@
 import React, { useEffect } from 'react';
 import { Platform } from 'react-native';
 import { Stack } from 'expo-router';
-import { PaperProvider } from 'react-native-paper';
-import { theme } from '../components/theme';
 import { LanguageProvider } from '../components/i18n/LanguageContext';
+import { ThemeProvider } from '../components/ThemeContext';
 
 export default function RootLayout(): React.ReactElement {
   useEffect(() => {
@@ -26,13 +25,13 @@ export default function RootLayout(): React.ReactElement {
 
   return (
     <LanguageProvider>
-      <PaperProvider theme={theme}>
+      <ThemeProvider>
         <Stack screenOptions={{ headerShown: false }}>
           <Stack.Screen name="index" />
           <Stack.Screen name="app" />
           <Stack.Screen name="view" />
         </Stack>
-      </PaperProvider>
+      </ThemeProvider>
     </LanguageProvider>
   );
 }

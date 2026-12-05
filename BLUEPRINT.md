@@ -80,11 +80,11 @@
   - [x] 清理 `package.json` 中已弃用的冗余依赖（如 `leaflet.offline` 等）。
   - [x] 在 `.github/workflows/deploy.yml` 中增加 `npx tsc --noEmit` 检查作为部署前置门禁。
 * **核心功能修复与交互一致化**
-  - [ ] 修复 `GeoDataAPI.ts` 中 `calculateDistance` 对 `MultiLineString` 轨迹的兼容。
-  - [ ] 统一详情页路由跳转方式：`HomeScreen` 改为与地图页一致的 `id` 参数跳转（可辅以内存缓存预填充，避免超长 JSON 污染 URL）。
-  - [ ] 在 `RouteDetailScreen.tsx` 补充 **GPX / KML 导出按钮**、**内嵌轨迹缩略预览**以及**在 GitHub 查看原 Issue** 入口。
-  - [ ] 全局扫描并修复 i18n 遗漏与错译（清理 `HomeScreen.tsx` 搜索框硬编码文案、修正 `supportedLanguages.ts` 日语 `'图像'` 错译、统一弹窗按钮与加载态文案）。
-  - [ ] 基于 `components/theme.ts` 接入 Material Design 3 **深色模式（Dark Mode）**（支持跟随系统与设置页手动切换）。
+  - [x] 修复 `GeoDataAPI.ts` 中 `calculateDistance` 对 `MultiLineString` 轨迹的兼容。
+  - [x] 统一详情页路由跳转方式：`HomeScreen` 改为与地图页一致的 `id` 参数跳转（通过 Issue 编号与内存缓存预填充，避免超长 JSON 污染 URL）。
+  - [x] 在 `RouteDetailScreen.tsx` 补充 **GPX / KML 导出按钮**、**内嵌轨迹缩略预览**以及**在 GitHub 查看原 Issue** 入口。
+  - [x] 全局扫描并修复 i18n 遗漏与错译（搜索/加载/错误提示统一本地化，修正日语图片文案，并补齐主题选项文案）。
+  - [x] 基于 `components/theme.ts` 接入 Material Design 3 **深色模式（Dark Mode）**（跟随系统或在设置页手动切换）。
 
 **验收标准（DoD）**：`npx tsc --noEmit` 零报错；GitHub Pages 构建流水线自带类型校验；Web/PWA 列表页与详情页核心功能对等，深浅主题切换正常。
 

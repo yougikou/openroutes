@@ -88,7 +88,7 @@ export default function MapFilterBar({
           style={[styles.fabItem, { backgroundColor: theme.colors.surface }]}
           onPress={resetFilters}
           size="small"
-          accessibilityLabel="Clear filters"
+          accessibilityLabel={i18n.t('clear_filters')}
         />
       </View>
     );
@@ -104,7 +104,7 @@ export default function MapFilterBar({
     <View style={[styles.container, { width: containerWidth }]}>
         <BlurView
             intensity={50}
-            tint="light"
+            tint={theme.dark ? 'dark' : 'light'}
             style={[StyleSheet.absoluteFill, styles.blur]}
         />
 

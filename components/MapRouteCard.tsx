@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { View, StyleSheet, Platform, useWindowDimensions, Linking } from 'react-native';
+import { View, StyleSheet, useWindowDimensions } from 'react-native';
 import { Surface, Text, Button, IconButton, useTheme } from 'react-native-paper';
 import { useRouter } from 'expo-router';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
@@ -57,13 +57,6 @@ export default function MapRouteCard({ routes, onClose }: MapRouteCardProps) {
           pathname: '/app/detail',
           params: { id: current.id.toString() }
       });
-  };
-
-  const handleNavigation = () => {
-      if (!current.geometry || !current.geometry.coordinates) return;
-      const [lng, lat] = current.geometry.coordinates;
-      const url = `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}&travelmode=driving`;
-      Linking.openURL(url);
   };
 
   const getTypeIcon = (type: string | undefined) => {
@@ -146,27 +139,14 @@ export default function MapRouteCard({ routes, onClose }: MapRouteCardProps) {
         <View style={styles.navButtons}>
              {routes.length > 1 && (
                 <>
-                <IconButton icon="chevron-left" onPress={handlePrev} size={20} />
-                <IconButton icon="chevron-right" onPress={handleNext} size={20} />
+                <IconButton icon="chevron-left" accessibilityLabel={i18n.t('previous_route')} onPress={handlePrev} size={24} />
+                <IconButton icon="chevron-right" accessibilityLabel={i18n.t('next_route')} onPress={handleNext} size={24} />
                 </>
              )}
         </View>
 
         <View style={styles.rightButtons}>
-          <IconButton
-            icon="navigation"
-            size={24}
-            iconColor={theme.colors.primary}
-            onPress={handleNavigation}
-            style={styles.actionIcon}
-          />
-          <IconButton
-            icon="arrow-right"
-            size={24}
-            iconColor={theme.colors.primary}
-            onPress={handleDetail}
-            style={styles.actionIcon}
-          />
+          <Button mode="contained" icon="arrow-right" onPress={handleDetail} contentStyle={{ minHeight: 44 }}>{i18n.t('view_details')}</Button>
         </View>
       </View>
     </Surface>

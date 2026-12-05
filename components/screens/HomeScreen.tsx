@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { StyleSheet, View, Platform, useWindowDimensions } from 'react-native';
+import { StyleSheet, View, Platform, useWindowDimensions, ScrollView } from 'react-native';
 import { FlashList, type FlashListRef, type ListRenderItem } from '@shopify/flash-list';
-import { Appbar, Searchbar, Snackbar, ActivityIndicator, useTheme, Surface, IconButton } from 'react-native-paper';
+import { Appbar, Searchbar, Snackbar, ActivityIndicator, useTheme, Surface, IconButton, Text, Button, Chip } from 'react-native-paper';
 import type { FeatureCollection } from 'geojson';
 import i18n from '../i18n/i18n';
 import { fetchIssues, type RouteIssue, type RouteFilters } from '../apis/GitHubAPI';
@@ -13,7 +13,9 @@ import RouteCard from '../RouteCard';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { downloadFile } from '../../utils/FileHelper';
 import { convertBlobUrlToRawUrl } from '../../utils/url';
-import { getRouteCache, updateRouteCache, resetRouteCache } from '../../utils/RouteCache';
+import { cacheRouteDetail, getRouteCache, updateRouteCache, resetRouteCache } from '../../utils/RouteCache';
+import PageHeading from '../PageHeading';
+import { layout } from '../designTokens';
 
 const FILTERS: RouteFilters = { state: 'open' };
 const PER_PAGE = 10;
@@ -34,20 +36,25 @@ const HomeScreen = (): React.ReactElement => {
   const { width } = useWindowDimensions();
 
   // Responsive Layout Calculation
-  const isDesktop = width >= 1024;
-  const isTablet = width >= 768 && width < 1024;
+  const isDesktop = width >= layout.desktop;
+  const isTablet = width >= layout.tablet && width < layout.desktop;
   const numColumns = isDesktop ? 3 : isTablet ? 2 : 1;
-  const contentMaxWidth = isDesktop ? 1200 : 800; // Wider on desktop
+  const contentMaxWidth = isDesktop ? layout.content : layout.reading;
 
   const [githubToken, setGithubToken] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState(getRouteCache().searchQuery);
+  const [selectedType, setSelectedType] = useState(getRouteCache().typeFilter);
   const [issues, setIssues] = useState<RouteIssue[]>(getRouteCache().issues);
   const pageRef = useRef(getRouteCache().page);
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const [currentPage, setCurrentPage] = useState(getRouteCache().page);
   const [isLoading, setIsLoading] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const [hasMore, setHasMore] = useState(true);
   const [snackbar, setSnackbar] = useState<SnackbarState>(INITIAL_SNACKBAR_STATE);
   const listRef = useRef<FlashListRef<RouteIssue> | null>(null);
+  const requestIdRef = useRef(0);
+  const isLoadingRef = useRef(false);
   const isNavigating = useRef(false);
   const hasScrolled = useRef(false);
   const restoreTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -110,11 +117,10 @@ const HomeScreen = (): React.ReactElement => {
     [showSnackbar],
   );
 
-  const loadIssues = useCallback(async () => {
-    if (isLoading) {
-      return;
-    }
-
+  const loadIssues = useCallback(async (query = searchQuery, type = selectedType) => {
+    if (isLoadingRef.current) return;
+    isLoadingRef.current = true;
+    const requestId = ++requestIdRef.current;
     setIsLoading(true);
     try {
       const token = await readData('github_access_token');
@@ -122,7 +128,10 @@ const HomeScreen = (): React.ReactElement => {
         setGithubToken(token);
       }
 
-      const issuesData = await fetchIssues(pageRef.current, PER_PAGE, FILTERS, token, searchQuery);
+      const issuesData = await fetchIssues(pageRef.current, PER_PAGE, { ...FILTERS, type: type === 'all' ? undefined : type }, token, query);
+      if (requestId !== requestIdRef.current) return;
+      setLoadError(false);
+      setHasMore(issuesData.length === PER_PAGE);
       if (issuesData.length > 0) {
         setIssues((prevIssues) => {
           const existingIds = new Set(prevIssues.map((i) => i.id));
@@ -138,14 +147,19 @@ const HomeScreen = (): React.ReactElement => {
         });
         pageRef.current += 1;
         setCurrentPage(pageRef.current);
-        updateRouteCache({ page: pageRef.current, searchQuery: searchQuery });
+        updateRouteCache({ page: pageRef.current, searchQuery: query, typeFilter: type });
       }
     } catch (error) {
+      if (requestId !== requestIdRef.current) return;
       console.error('Error fetching issues:', error);
+      setLoadError(true);
     } finally {
-      setIsLoading(false);
+      if (requestId === requestIdRef.current) {
+        isLoadingRef.current = false;
+        setIsLoading(false);
+      }
     }
-  }, [isLoading, searchQuery]);
+  }, [searchQuery, selectedType]);
 
   useFocusEffect(
     useCallback(() => {
@@ -196,21 +210,27 @@ const HomeScreen = (): React.ReactElement => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const resetAndLoad = useCallback(() => {
+  const resetAndLoad = useCallback((query = searchQuery, type = selectedType) => {
+    requestIdRef.current += 1;
+    isLoadingRef.current = false;
     resetRouteCache();
+    updateRouteCache({ searchQuery: query, typeFilter: type });
+    setLoadError(false);
+    setHasMore(true);
     isRestored.current = false;
     pageRef.current = 1;
     setCurrentPage(1);
     setIssues([]);
     setIsLoading(false); // Reset loading state
-    loadIssues();
-  }, [loadIssues]);
+    void loadIssues(query, type);
+  }, [loadIssues, searchQuery, selectedType]);
 
   const handleToDetail = useCallback((item: RouteIssue) => {
     isNavigating.current = true;
+    cacheRouteDetail(item);
     router.push({
       pathname: '/app/detail',
-      params: { item: JSON.stringify(item) }
+      params: { id: item.number.toString() }
     });
   }, [router]);
 
@@ -278,13 +298,16 @@ const HomeScreen = (): React.ReactElement => {
   );
 
   const renderFooter = useCallback(() => {
-    if (!isLoading || issues.length === 0) return null;
-    return (
-      <View style={{ paddingVertical: 20, alignItems: 'center' }}>
-        <ActivityIndicator animating={true} color={theme.colors.primary} />
-      </View>
-    );
-  }, [isLoading, issues.length, theme.colors.primary]);
+    if (isLoading && issues.length > 0) return <View style={styles.footer}><ActivityIndicator animating color={theme.colors.primary} /></View>;
+    if (!hasMore && issues.length > 0) return <Text variant="labelMedium" style={[styles.endMessage, { color: theme.colors.outline }]}>{i18n.t('home_end_of_list')}</Text>;
+    return null;
+  }, [hasMore, isLoading, issues.length, theme.colors.primary, theme.colors.outline]);
+
+  const renderEmpty = useCallback(() => {
+    if (isLoading) return <View style={styles.emptyState}><ActivityIndicator size="large" color={theme.colors.primary} /><Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>{i18n.t('loading')}</Text></View>;
+    if (loadError) return <View style={styles.emptyState}><Text variant="titleMedium">{i18n.t('home_load_error')}</Text><Button mode="contained" icon="refresh" onPress={() => resetAndLoad(searchQuery)}>{i18n.t('retry')}</Button></View>;
+    return <View style={styles.emptyState}><Text variant="titleMedium">{searchQuery ? i18n.t('home_no_search_results') : i18n.t('home_empty')}</Text>{searchQuery ? <Button mode="text" onPress={() => { setSearchQuery(''); resetAndLoad(''); }}>{i18n.t('home_clear_search')}</Button> : null}</View>;
+  }, [isLoading, loadError, resetAndLoad, searchQuery, selectedType, theme.colors.onSurfaceVariant, theme.colors.primary]);
 
   return (
     <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
@@ -293,7 +316,6 @@ const HomeScreen = (): React.ReactElement => {
       <Surface style={[styles.headerContainer, { backgroundColor: theme.colors.surface }]} elevation={2}>
         <View style={[styles.headerContent, { maxWidth: contentMaxWidth }]}>
           <View style={styles.appBarRow}>
-            {/* Integrated Search Bar as Title/Main Element */}
             <Searchbar
               style={[styles.searchbar, { backgroundColor: theme.colors.surfaceVariant, flex: 1, marginRight: 8 }]}
               inputStyle={{ minHeight: 0 }}
@@ -301,34 +323,43 @@ const HomeScreen = (): React.ReactElement => {
               placeholder={i18n.t('home_search')}
               onChangeText={setSearchQuery}
               value={searchQuery}
-              onSubmitEditing={resetAndLoad}
-              onIconPress={resetAndLoad}
+              onSubmitEditing={() => resetAndLoad(searchQuery)}
+              onIconPress={() => resetAndLoad(searchQuery)}
               icon="magnify"
             />
 
             {/* Action Buttons */}
             <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-              <IconButton icon="refresh" onPress={resetAndLoad} />
-              <Appbar.Action icon="github" color={githubToken ? theme.colors.primary : theme.colors.outline} />
+              <IconButton icon="refresh" accessibilityLabel={i18n.t('retry')} onPress={() => resetAndLoad(searchQuery)} />
+              <Appbar.Action icon="github" color={githubToken ? theme.colors.primary : theme.colors.outline} accessibilityLabel={i18n.t('setting_account')} onPress={() => router.push('/app/setting')} />
             </View>
           </View>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
+            {(['all', 'hiking', 'walking', 'cycling'] as const).map((type) => (
+              <Chip
+                key={type}
+                selected={selectedType === type}
+                icon={type === 'all' ? 'map-marker-path' : type === 'hiking' ? 'hiking' : type === 'cycling' ? 'bike' : 'walk'}
+                onPress={() => { setSelectedType(type); resetAndLoad(searchQuery, type); }}
+                style={styles.filterChip}
+                showSelectedOverlay
+              >{i18n.t(type === 'all' ? 'filter_all' : type)}</Chip>
+            ))}
+          </ScrollView>
         </View>
       </Surface>
 
       <View style={[styles.contentContainer, { maxWidth: contentMaxWidth }]}>
-        {isLoading && issues.length === 0 ? (
-          <View style={styles.loadingContainer}>
-            <ActivityIndicator size="large" animating={true} color={theme.colors.primary} />
-          </View>
-        ) : (
           <FlashList<RouteIssue>
             ref={listRef}
             keyExtractor={(item) => item.id.toString()}
             renderItem={renderItem}
             data={issues}
+            ListHeaderComponent={<PageHeading eyebrow={i18n.t('home_eyebrow')} title={i18n.t('title_explore')} subtitle={i18n.t('home_browse_intro')} />}
+            ListEmptyComponent={renderEmpty}
             numColumns={numColumns}
             initialScrollIndex={initialIndex}
-            onEndReached={() => { void loadIssues(); }}
+            onEndReached={() => { if (hasMore && !isLoading) void loadIssues(searchQuery, selectedType); }}
             onEndReachedThreshold={0.5}
             contentContainerStyle={styles.listContent}
             ListFooterComponent={renderFooter}
@@ -336,10 +367,9 @@ const HomeScreen = (): React.ReactElement => {
             onScroll={handleScroll}
             scrollEventThrottle={16}
           />
-        )}
       </View>
 
-      <Snackbar visible={snackbar.isVisible} onDismiss={hideSnackbar} action={{ label: 'Close', onPress: hideSnackbar }}>
+      <Snackbar visible={snackbar.isVisible} onDismiss={hideSnackbar} action={{ label: i18n.t('confirm'), onPress: hideSnackbar }}>
         {snackbar.message}
       </Snackbar>
     </View>
@@ -380,6 +410,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
+  emptyState: { minHeight: 220, alignItems: 'center', justifyContent: 'center', gap: 16, paddingHorizontal: 24 },
+  footer: { paddingVertical: 24, alignItems: 'center' },
+  endMessage: { textAlign: 'center', paddingVertical: 20 },
+  filterRow: { paddingTop: 10, paddingBottom: 2, gap: 8, paddingHorizontal: 2 },
+  filterChip: { borderRadius: 999 },
   searchbar: {
     borderRadius: 24, // Pill shape
     height: 48,
