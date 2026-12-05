@@ -36,6 +36,7 @@ type RouteData = {
   coverimg: string | null;
   imgUri: string | null;
   imgBase64?: string | null;
+  imgMimeType?: string | null;
   geojson: string | null;
   start_point?: number[] | null;
   end_point?: number[] | null;
@@ -55,6 +56,7 @@ const initialRouteData: RouteData = {
   coverimg: null,
   imgUri: null,
   imgBase64: null,
+  imgMimeType: null,
   geojson: null,
   start_point: null,
   end_point: null,
@@ -191,8 +193,10 @@ export default function ShareScreen() {
         base64: true,
       });
       if (!result.canceled && result.assets && result.assets.length > 0) {
-        updateRouteData('imgUri', result.assets[0].uri);
-        updateRouteData('imgBase64', result.assets[0].base64);
+        const asset = result.assets[0];
+        updateRouteData('imgUri', asset.uri);
+        updateRouteData('imgBase64', asset.base64);
+        updateRouteData('imgMimeType', asset.mimeType ?? 'image/jpeg');
       }
     }
   };
@@ -243,7 +247,15 @@ export default function ShareScreen() {
 
       let imgURL = null;
       if (routeData.imgBase64) {
-        imgURL = await uploadImgFile(routeData.imgBase64);
+        const imageExtension = routeData.imgMimeType?.split('/')[1] === 'jpeg'
+          ? 'jpg'
+          : routeData.imgMimeType?.split('/')[1] || 'jpg';
+        imgURL = await uploadImgFile(
+          routeData.imgBase64,
+          githubToken,
+          `cover_${timestamp}.${imageExtension}`,
+          routeData.imgMimeType ?? 'image/jpeg',
+        );
       }
 
       const jsonFileName = `${sanitizedName}_${timestamp}.geojson`;

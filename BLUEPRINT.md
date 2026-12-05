@@ -25,8 +25,8 @@
 | **View Detail（详情）** | 点击路线卡片或地图气泡查看详情。 | 展示标题、作者、距离、耗时、标签、封面与描述。<br>*(M1)* 补全 GPX/KML 导出与轨迹预览。<br>*(M3)* 展示累计爬升/下降与交互式海拔剖面图。 | 按 Issue ID 拉取详情及对应 `.geojson` 轨迹数据。 |
 | **Offline（离线）** | 缓存路线地图用于野外无网浏览。 | Web/PWA 通过 Cache API 缓存外接矩形范围 OSM 瓦片。<br>*(M5)* 改为沿线走廊（Corridor）瓦片缓存 + GeoJSON/详情全量离线包 + 按路线精准清理存储。 | Service Worker (`map-tile-sw.js` + `workbox`) 与浏览器 Cache Storage / AsyncStorage。 |
 | **Download（导出）** | 点击导出 GPX 或 KML。 | 客户端将 GeoJSON 实时转换为 GPX/KML 并触发下载或原生分享。 | 纯客户端转换（`togpx` / `geojson-to-kml`）。 |
-| **Create & Publish（发布）** | 登录 GitHub，上传 GPX/KML 与照片，填写补充信息并发布。 | 自动解析日期、距离、耗时、起终点；GeoJSON 传至 `inbox` Release（Web 经 Worker 代理 CORS），图片传 Imgur，随后创建 Issue。<br>*(M2)* 图片去 Imgur 化并解决非仓库协作者投稿权限。<br>*(M3)* 支持首尾隐私脱敏裁剪、大轨迹抽稀与海拔统计提取。 | `POST /repos/{owner}/{repo}/issues`<br>Cloudflare Worker (`/exchange-token`, `/proxy-upload`) |
-| **Ingest & Index（入库与索引）** | — | Issue 创建后触发 Action 转存 `assets/geojson/{id}.geojson`、重写 Issue 正文并删除 `inbox` 临时文件；定时任务生成 `routes-index.geojson`。<br>*(M2)* 改为 Issue 生命周期事件驱动即时增量更新（含关闭/编辑同步）与图片转存。 | GitHub Actions:<br>`update-file-to-issue.yml`<br>`generate-routes-index.yml` |
+| **Create & Publish（发布）** | 登录 GitHub，上传 GPX/KML 与照片，填写补充信息并发布。 | 自动解析日期、距离、耗时、起终点；GeoJSON 与图片经 Worker 使用 GitHub App 安装令牌上传至 `inbox` Release，随后由投稿者凭自己的登录令牌创建 Issue。<br>*(M3)* 支持首尾隐私脱敏裁剪、大轨迹抽稀与海拔统计提取。 | `POST /repos/{owner}/{repo}/issues`<br>Cloudflare Worker (`/exchange-token`, `/upload`) |
+| **Ingest & Index（入库与索引）** | — | Issue 创建后触发 Action 转存 GeoJSON 和图片至 `assets/geojson/{id}.geojson`、`assets/images/{id}.{ext}`，重写 Issue 正文并删除 `inbox` 临时文件；定时任务生成 `routes-index.geojson`。<br>*(M2)* 改为 Issue 生命周期事件驱动即时增量更新（含关闭/编辑同步）。 | GitHub Actions:<br>`update-file-to-issue.yml`<br>`generate-routes-index.yml` |
 | **Engage（互动与生态）** | 评论路况、点赞收藏、切换数据源仓库。 | *(M4)* App 内查看与发布 Issue 评论/Reactions；设置页支持在社区库与个人私有库间切换。 | GitHub Comments / Reactions API & 动态数据源配置。 |
 
 ---
@@ -38,19 +38,17 @@
 * **地图与地理计算**：Web 端基于 `leaflet` + `react-leaflet` + `react-leaflet-cluster`；地理处理基于 `@turf/turf`、`@mapbox/togeojson`、`togpx`、`geojson-to-kml`。
 * **后端数据库**：GitHub Issues（`route` 标签 + YAML 正文存储结构化元数据）。
 * **空间索引**：`assets` 分支 `routes-index.geojson`（每日定时任务生成，含起点 Point 坐标及基础属性）。
-* **文件持久化流水线**：前端上传 `.geojson` 至固定 Release (`inbox`) → GitHub Action (`update-file-to-issue.yml`) 转存至 `assets/geojson/{issueNumber}.geojson` 并回写 Issue 正文为 Raw URL → 清理临时 Asset。
-* **认证与跨域代理**：Cloudflare Worker (`worker/index.js`) 安全保管 `GITHUB_CLIENT_SECRET` 完成 OAuth Token 交换，并提供 `/proxy-upload` 转发上传请求。
-* **图片存储**：Imgur 匿名 Client-ID（外链托管，存在失效、地区可访问性与非去中心化风险）。
+* **文件持久化流水线**：PWA 上传 GeoJSON 与图片至固定 Release (`inbox`) → GitHub Action (`update-file-to-issue.yml`) 转存至 `assets/geojson/{issueNumber}.geojson` 与 `assets/images/{issueNumber}.{ext}`，回写 Issue 正文为 Raw URL 并清理临时 Release assets。
+* **认证与投稿网关**：Cloudflare Worker (`worker/index.js`) 安全保管 OAuth Client Secret 与 GitHub App 私钥，验证登录用户后使用安装令牌上传到 `inbox`；PWA 不接触 App 私钥。
+* **图片存储**：图片与 GeoJSON 共用 GitHub Release 暂存和 GitHub `assets` 分支归档，不依赖 Imgur。
 * **离线能力**：`workbox-build` 预缓存应用壳与静态资源，`public/map-tile-sw.js` 拦截 `tile.openstreetmap.org` 写入 `osm-tiles` Cache Storage。
 
 > 原 `BLUEPRINT.md` 中规划的 **Phase 1（Release Inbox 工作流与 Cloudflare Worker 安全认证）** 已全面落地，**Web 端地图点聚合筛选与 PWA 离线瓦片缓存**也已先行实现。
 
 ### 3.2 代码与架构现状体检（Baseline Audit）
 在推进新特性前，经全库代码检查确认存在以下核心卡点与技术债：
-1. **开放投稿权限死结（最关键架构瓶颈）**：当前向源仓库 Release (`inbox`) 上传资产需要仓库写入（Collaborator）权限。普通 GitHub 登录用户虽可创建 Issue，但在 `uploadGeoJsonFile` 阶段会失败，阻碍真正的社区开放投稿。
-2. **第三方与合规单点风险**：
-   * 图片强依赖 Imgur 硬编码匿名 Client-ID。
-   * 离线地图直接批量抓取 `tile.openstreetmap.org`，存在违反 OSM Tile Usage Policy 被限流或封禁的风险；且 `deleteOfflineMap` 未清理对应缓存瓦片，会遗留孤儿存储。
+1. **开放投稿风控待完善**：Worker 已通过 GitHub App 安装令牌解决普通用户向 `inbox` 上传的仓库写权限问题，并限制登录态、文件格式和单文件大小；仍需补充单用户频率限制与投稿失败后的孤儿 Release asset 清理。
+2. **第三方与合规单点风险**：离线地图直接批量抓取 `tile.openstreetmap.org`，存在违反 OSM Tile Usage Policy 被限流或封禁的风险；且 `deleteOfflineMap` 未清理对应缓存瓦片，会遗留孤儿存储。
 3. **索引同步延迟与状态一致性**：`generate-routes-index.yml` 仅每日凌晨 3:00 JST 定时执行，新路线地图展示延迟最高达 24 小时；且增量模式下无法自动移除已 `closed` 的路线。
 4. **TypeScript 与工程质量门禁缺失**：
    * 本地 `node_modules` 与 `package.json` 存在版本滞后；代码本身亦存在 `tsc` 编译错误（如 `HomeScreen.tsx` 对 `FlashList` v2 API 适配问题、`utils/FileHelper.ts` 使用已变更的 `expo-file-system` v19 旧 API、`MapScreen.tsx` `useRef` 参数缺失）。
@@ -62,7 +60,7 @@
 
 ### 3.3 目标架构（V2.0 Target Architecture）
 * **全量 Git-native 存储**：GeoJSON 与压缩/脱敏后的图片统一持久化在数据源仓库 `assets` 分支（或用户授权仓库），彻底移除 Imgur 依赖。
-* **受控开放投稿网关**：引入可审计、防滥用的开放投稿链路（Worker + GitHub App 受控中继，或 Fork/Gist + PR 自动校验合并），使普通社区用户无需源仓库写权限即可安全分享路线。
+* **受控开放投稿网关**：Worker + GitHub App 安装令牌验证投稿者、限制文件大小与格式后代传至 `inbox`；后续继续完善频率限制与失败清理。
 * **事件驱动索引管道**：Issue `opened` / `edited` / `closed` / `reopened` 实时触发索引增量同步，`routes-index.geojson` 扩展高程爬升、封面缩略图与互动统计字段。
 * **户外专业数据管线**：客户端解析阶段完成 `3D 高程提取 + 坐标精度规整/抽稀 + 首尾隐私模糊 + EXIF 剥离`。
 * **模块化配置与多源生态**：环境变量与本地配置解耦数据源仓库、Worker 地址与认证参数；支持多仓库数据源切换及完整 Native 移动端闭环。
@@ -95,10 +93,10 @@
 
 * **图片存储迁移（去 Imgur 化）**
   - [ ] 前端上传图片前自动执行压缩（限制长边尺寸与 WebP/JPEG 质量）并剥离 EXIF 隐私元数据（拍摄地点、设备信息等）。
-  - [ ] 图片接入暂存与入库流水线，由 Action 转存至 `assets/images/{issueNumber}/` 并自动回写 Issue 正文为 GitHub Raw URL，彻底下线 Imgur API 调用。
+  - [x] 图片接入暂存与入库流水线，由 Action 转存至 `assets/images/{issueNumber}.{ext}` 并自动回写 Issue 正文为 GitHub Raw URL，彻底下线 Imgur API 调用。
 * **开放社区投稿架构升级**
-  - [ ] 解决“非 Collaborator 用户无法向 `inbox` Release 上传文件”的权限问题（参考决策：优先通过 **Cloudflare Worker + GitHub App** 验证登录用户身份与文件大小/格式后代为暂存，或提供 **用户 Gist / Fork + PR** 纯 Git 备选模式）。
-  - [ ] 在 Action 与 Worker 端加入基本风控：GeoJSON 结构合法性校验、单文件大小限制、单用户频次限制（Rate Limiting）。
+  - [x] 解决“非 Collaborator 用户无法向 `inbox` Release 上传文件”的权限问题：Cloudflare Worker + GitHub App 验证登录用户身份及文件格式/大小后代为暂存。
+  - [ ] 补充单用户频次限制（Rate Limiting）与投稿失败后的孤儿 Release asset 清理。
 * **索引实时化与自托管解耦**
   - [ ] 重构 `update-file-to-issue.yml` 与 `generate-routes-index.yml`：路线入库完成或 Issue 状态变更（`edited`、`closed`、`reopened`）时即时增量更新/剔除 `routes-index.geojson`，保留每日 `cron` 作为全量兜底校对。
   - [ ] 将 `workerUrl` 与 `GITHUB_CLIENT_ID` 抽离为 `EXPO_PUBLIC_*` 配置项；收紧 `worker/index.js` 的 `Access-Control-Allow-Origin` 白名单配置。

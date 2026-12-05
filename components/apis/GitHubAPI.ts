@@ -1,6 +1,5 @@
 import yaml from 'js-yaml';
 import type { FeatureCollection } from 'geojson';
-import { Platform } from 'react-native';
 import { deleteData, storeData } from './StorageAPI';
 
 interface IssueAttachment {
@@ -96,37 +95,6 @@ export interface RouteDraft {
 export interface RouteFilters {
   [key: string]: string | number | undefined;
   type?: string;
-}
-
-interface GitHubRelease {
-  url: string;
-  assets_url: string;
-  upload_url: string;
-  html_url: string;
-  id: number;
-  tag_name: string;
-  target_commitish: string;
-  name: string;
-  draft: boolean;
-  prerelease: boolean;
-  created_at: string;
-  published_at: string;
-}
-
-interface GitHubReleaseAsset {
-  url: string;
-  id: number;
-  node_id: string;
-  name: string;
-  label: string | null;
-  uploader: IssueUser;
-  content_type: string;
-  state: string;
-  size: number;
-  download_count: number;
-  created_at: string;
-  updated_at: string;
-  browser_download_url: string;
 }
 
 const fallbackRepoInfo = {
@@ -371,7 +339,21 @@ export const createIssue = async (routeData: RouteDraft, token: string): Promise
     body: JSON.stringify(issueData),
   });
 
-  const resJson = await response.json();
+  const responseText = await response.text();
+  let resJson: unknown;
+  try {
+    resJson = responseText ? JSON.parse(responseText) : null;
+  } catch {
+    throw new Error(`GitHub returned an unreadable response while creating the issue (${response.status}).`);
+  }
+
+  if (!response.ok) {
+    const message = typeof resJson === 'object' && resJson !== null && 'message' in resJson
+      ? String((resJson as { message: unknown }).message)
+      : response.statusText;
+    throw new Error(`Failed to create issue: ${response.status} ${message}`);
+  }
+
   return resJson;
 };
 
@@ -426,128 +408,75 @@ export const exchangeToken = async (code: string): Promise<void> => {
   }
 };
 
-const getOrCreateInboxRelease = async (token: string): Promise<GitHubRelease> => {
-  const { owner, repo } = resolveRepoInfo();
-  const tagName = 'inbox';
+const workerUrl = 'https://github-auth-worker.yougikou.workers.dev';
 
-  // 1. Check if release exists
-  const getUrl = `https://api.github.com/repos/${owner}/${repo}/releases/tags/${tagName}`;
-  const getResponse = await fetch(getUrl, {
-    headers: {
-      Authorization: `token ${token}`,
-      Accept: 'application/vnd.github.v3+json',
-    },
-  });
-
-  if (getResponse.ok) {
-    return (await getResponse.json()) as GitHubRelease;
-  }
-
-  if (getResponse.status !== 404) {
-    throw new Error(`Failed to check for inbox release: ${getResponse.status}`);
-  }
-
-  // 2. Create release if not exists
-  const createUrl = `https://api.github.com/repos/${owner}/${repo}/releases`;
-  const createResponse = await fetch(createUrl, {
-    method: 'POST',
-    headers: {
-      Authorization: `token ${token}`,
-      Accept: 'application/vnd.github.v3+json',
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      tag_name: tagName,
-      name: 'Inbox',
-      body: 'Storage for uploaded files.',
-      draft: false,
-      prerelease: false,
-    }),
-  });
-
-  if (!createResponse.ok) {
-    const errorBody = await createResponse.text();
-    throw new Error(`Failed to create inbox release: ${createResponse.status} ${errorBody}`);
-  }
-
-  return (await createResponse.json()) as GitHubRelease;
-};
-
-const uploadAssetToRelease = async (
+const uploadToInbox = async (
   token: string,
-  uploadUrlTemplate: string,
-  fileData: string | Blob,
+  type: 'geojson' | 'image',
   fileName: string,
-  contentType: string
+  contentType: string,
+  body: BodyInit,
 ): Promise<string> => {
-  // Remove the templated part {?name,label}
-  const uploadUrl = uploadUrlTemplate.replace(/\{.*?\}/, '') + `?name=${encodeURIComponent(fileName)}`;
-
-  let fetchUrl = uploadUrl;
-
-  if (Platform.OS === 'web') {
-    fetchUrl = 'https://github-auth-worker.yougikou.workers.dev/proxy-upload?url=' + encodeURIComponent(uploadUrl);
-  }
-
-  const response = await fetch(fetchUrl, {
+  const url = `${workerUrl}/upload?type=${type}&name=${encodeURIComponent(fileName)}`;
+  const response = await fetch(url, {
     method: 'POST',
     headers: {
-      Authorization: `token ${token}`,
+      Authorization: `Bearer ${token}`,
       'Content-Type': contentType,
-      Accept: 'application/vnd.github.v3+json',
+      Accept: 'application/json',
     },
-    body: fileData,
+    body,
   });
+
+  const responseText = await response.text();
+  let data: { url?: string; error?: string };
+  try {
+    data = responseText ? JSON.parse(responseText) as { url?: string; error?: string } : {};
+  } catch {
+    throw new Error(`Upload service returned an unreadable response (${response.status}).`);
+  }
 
   if (!response.ok) {
-    const errorBody = await response.text();
-    console.error(`Failed to upload asset to ${uploadUrl}: ${response.status} ${errorBody}`);
-    throw new Error(`Failed to upload asset: ${response.status} ${errorBody}`);
+    throw new Error(data.error || `Upload failed (${response.status}).`);
   }
-
-  const asset = (await response.json()) as GitHubReleaseAsset;
-  // browser_download_url is the permanent link
-  return asset.browser_download_url;
+  if (!data.url) throw new Error('Upload service did not return a file URL.');
+  return data.url;
 };
 
 export const uploadGeoJsonFile = async (
   geoJsonData: FeatureCollection,
   token: string,
-  fileName: string
+  fileName: string,
 ): Promise<string> => {
-  const geoJsonString = JSON.stringify(geoJsonData);
-  const release = await getOrCreateInboxRelease(token);
-  return uploadAssetToRelease(token, release.upload_url, geoJsonString, fileName, 'application/json');
+  return uploadToInbox(token, 'geojson', fileName, 'application/json', JSON.stringify(geoJsonData));
 };
 
-export const uploadImgFile = async (base64Data: string): Promise<string> => {
-  return uploadImgToImgur(base64Data);
-};
-
-const uploadImgToImgur = async (base64Data: string): Promise<string> => {
-  try {
-    const formData = new FormData();
-    formData.append('image', base64Data);
-
-    const response = await fetch('https://api.imgur.com/3/image', {
-      method: 'POST',
-      headers: {
-        Authorization: 'Client-ID d429872aeaa174c',
-        Accept: 'application/json',
-      },
-      body: formData,
-    });
-
-    if (!response.ok) {
-      const errorText = await response.text();
-      console.error('Imgur Upload Failed:', response.status, errorText);
-      throw new Error(`Imgur Upload Failed: ${response.status}`);
-    }
-
-    const resJson = (await response.json()) as { data: { link: string } };
-    return resJson.data.link;
-  } catch (error) {
-    console.error('Error uploading file:', error);
-    throw error;
+const decodeBase64 = (value: string): ArrayBuffer => {
+  const base64 = value.replace(/^data:[^;,]+;base64,/i, '').replace(/\s/g, '');
+  const binary = globalThis.atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
   }
+  return bytes.buffer;
+};
+
+const imageExtension = (contentType: string): string => {
+  switch (contentType.toLowerCase()) {
+    case 'image/png': return 'png';
+    case 'image/webp': return 'webp';
+    case 'image/gif': return 'gif';
+    default: return 'jpg';
+  }
+};
+
+export const uploadImgFile = async (
+  base64Data: string,
+  token: string,
+  fileName: string,
+  contentType = 'image/jpeg',
+): Promise<string> => {
+  const normalizedType = contentType.toLowerCase();
+  const nameWithExtension = `${fileName.replace(/\.[^.]*$/, '')}.${imageExtension(normalizedType)}`;
+  return uploadToInbox(token, 'image', nameWithExtension, normalizedType, decodeBase64(base64Data));
 };
