@@ -7,6 +7,7 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
+    "typecheck": "tsc --noEmit",
     "deploy": "gh-pages -t -d dist",
     "predeploy": "expo export -p web && node scripts/build-sw.js"
   },
@@ -43,7 +44,6 @@
     "js-yaml": "^4.1.1",
     "leaflet": "^1.9.4",
     "leaflet.markercluster": "^1.5.3",
-    "leaflet.offline": "^3.2.1",
     "react": "19.1.0",
     "react-dom": "19.1.0",
     "react-leaflet": "^5.0.0",

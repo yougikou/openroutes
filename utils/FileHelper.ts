@@ -1,5 +1,5 @@
 import { Platform } from 'react-native';
-import * as FileSystem from 'expo-file-system';
+import { File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 
 export const downloadFile = async (data: string, filename: string, mimeType: string): Promise<void> => {
@@ -15,13 +15,12 @@ export const downloadFile = async (data: string, filename: string, mimeType: str
     window.URL.revokeObjectURL(href);
   } else {
     try {
-      const fileUri = FileSystem.documentDirectory + filename;
-      await FileSystem.writeAsStringAsync(fileUri, data, {
-        encoding: FileSystem.EncodingType.UTF8,
-      });
+      const file = new File(Paths.document, filename);
+      file.create({ overwrite: true });
+      file.write(data);
 
       if (await Sharing.isAvailableAsync()) {
-        await Sharing.shareAsync(fileUri, {
+        await Sharing.shareAsync(file.uri, {
           mimeType: mimeType,
           dialogTitle: `Download ${filename}`
         });

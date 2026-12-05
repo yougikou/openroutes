@@ -33,3 +33,9 @@ yarn-error.*
 
 # typescript
 *.tsbuildinfo
+
+# local UI verification artifacts
+verify_ui*.py
+verification_*.png
+web_server.log
+debug.log

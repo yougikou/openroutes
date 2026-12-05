@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { StyleSheet, View, Platform, useWindowDimensions } from 'react-native';
-import { FlashList, type ListRenderItem } from '@shopify/flash-list';
+import { FlashList, type FlashListRef, type ListRenderItem } from '@shopify/flash-list';
 import { Appbar, Searchbar, Snackbar, ActivityIndicator, useTheme, Surface, IconButton } from 'react-native-paper';
 import type { FeatureCollection } from 'geojson';
 import i18n from '../i18n/i18n';
@@ -47,7 +47,7 @@ const HomeScreen = (): React.ReactElement => {
   const [currentPage, setCurrentPage] = useState(getRouteCache().page);
   const [isLoading, setIsLoading] = useState(false);
   const [snackbar, setSnackbar] = useState<SnackbarState>(INITIAL_SNACKBAR_STATE);
-  const listRef = useRef<FlashList<RouteIssue>>(null);
+  const listRef = useRef<FlashListRef<RouteIssue> | null>(null);
   const isNavigating = useRef(false);
   const hasScrolled = useRef(false);
   const restoreTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -298,7 +298,7 @@ const HomeScreen = (): React.ReactElement => {
               style={[styles.searchbar, { backgroundColor: theme.colors.surfaceVariant, flex: 1, marginRight: 8 }]}
               inputStyle={{ minHeight: 0 }}
               mode="bar"
-              placeholder="GPS軌跡ログの検索"
+              placeholder={i18n.t('home_search')}
               onChangeText={setSearchQuery}
               value={searchQuery}
               onSubmitEditing={resetAndLoad}
@@ -331,7 +331,6 @@ const HomeScreen = (): React.ReactElement => {
             onEndReached={() => { void loadIssues(); }}
             onEndReachedThreshold={0.5}
             contentContainerStyle={styles.listContent}
-            estimatedItemSize={350}
             ListFooterComponent={renderFooter}
             showsVerticalScrollIndicator={Platform.OS === 'web'} // Better scroll experience on web
             onScroll={handleScroll}

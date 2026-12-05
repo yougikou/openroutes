@@ -38,7 +38,7 @@ const UserLocationMarker = ({ userLocation, heading }: { userLocation: Location.
   const markerRef = React.useRef<any>(null);
   const accuracyCircleRef = React.useRef<any>(null);
   const headingMarkerRef = React.useRef<any>(null);
-  const requestRef = React.useRef<number>();
+  const requestRef = React.useRef<number | null>(null);
 
   useEffect(() => {
     if (!userLocation) return;
