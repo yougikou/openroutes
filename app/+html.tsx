@@ -1,8 +1,6 @@
 import { ScrollViewStyleReset } from 'expo-router/html';
 import { type PropsWithChildren } from 'react';
-
-const gaMeasurementId = process.env.EXPO_PUBLIC_GA_MEASUREMENT_ID?.trim();
-const isValidGaMeasurementId = gaMeasurementId ? /^G-[A-Z0-9]{6,}$/i.test(gaMeasurementId) : false;
+import { GA_MEASUREMENT_ID } from '../utils/analyticsConfig';
 
 // This file is web-only and used to configure the root HTML for every
 // web page during static rendering.
@@ -20,15 +18,15 @@ export default function Root({ children }: PropsWithChildren) {
         <meta name="twitter:card" content="summary_large_image" />
         <meta name="theme-color" content="#00BA63" />
 
-        {isValidGaMeasurementId && gaMeasurementId ? (
+        {GA_MEASUREMENT_ID ? (
           <>
             <script
               async
-              src={`https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(gaMeasurementId)}`}
+              src={`https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(GA_MEASUREMENT_ID)}`}
             />
             <script
               dangerouslySetInnerHTML={{
-                __html: `window.dataLayer=window.dataLayer||[];window.gtag=function(){window.dataLayer.push(arguments);};window.gtag('js',new Date());window.gtag('config',${JSON.stringify(gaMeasurementId)},{send_page_view:false});`,
+                __html: `window.dataLayer=window.dataLayer||[];window.gtag=function(){window.dataLayer.push(arguments);};window.gtag('js',new Date());window.gtag('config',${JSON.stringify(GA_MEASUREMENT_ID)},{send_page_view:false});`,
               }}
             />
           </>

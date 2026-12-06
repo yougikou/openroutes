@@ -3,12 +3,13 @@ import { Platform } from 'react-native';
 import { Stack, usePathname } from 'expo-router';
 import { LanguageProvider } from '../components/i18n/LanguageContext';
 import { ThemeProvider } from '../components/ThemeContext';
+import { GA_MEASUREMENT_ID } from '../utils/analyticsConfig';
 
 function AnalyticsPageView(): null {
   const pathname = usePathname();
 
   useEffect(() => {
-    if (Platform.OS !== 'web' || !process.env.EXPO_PUBLIC_GA_MEASUREMENT_ID || typeof window.gtag !== 'function') {
+    if (Platform.OS !== 'web' || !GA_MEASUREMENT_ID || typeof window.gtag !== 'function') {
       return;
     }
 
