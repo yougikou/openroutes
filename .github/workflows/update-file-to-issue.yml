@@ -2,7 +2,7 @@ name: Process Route Submission
 
 on:
   issues:
-    types: [opened]
+    types: [opened, labeled]
 
 permissions:
   contents: write
@@ -11,7 +11,9 @@ permissions:
 jobs:
   process-route:
     runs-on: ubuntu-latest
-    if: contains(github.event.issue.labels.*.name, 'route')
+    if: |
+      (github.event.action == 'opened' && contains(github.event.issue.labels.*.name, 'route')) ||
+      (github.event.action == 'labeled' && github.event.label.name == 'route')
     steps:
       - uses: actions/checkout@v4
         with:

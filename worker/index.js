@@ -167,9 +167,9 @@ async function verifyGithubUser(token) {
     },
   });
 
-  if (!response.ok) return false;
+  if (!response.ok) return null;
   const user = await response.json();
-  return Number.isInteger(user.id) && user.id > 0;
+  return Number.isInteger(user.id) && user.id > 0 && typeof user.login === "string" ? user : null;
 }
 
 function repositoryInfo(env) {
@@ -378,8 +378,8 @@ export default {
         const tokenMatch = authorization.match(/^Bearer\s+(.+)$/i);
         if (!tokenMatch) return jsonResponse({ error: "GitHub login is required." }, 401, headers);
 
-        const userIsValid = await verifyGithubUser(tokenMatch[1]);
-        if (!userIsValid) return jsonResponse({ error: "GitHub login has expired. Please sign in again." }, 401, headers);
+        const user = await verifyGithubUser(tokenMatch[1]);
+        if (!user) return jsonResponse({ error: "GitHub login has expired. Please sign in again." }, 401, headers);
 
         const contentType = (request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
         const details = uploadDetails(request.url, contentType);
@@ -407,6 +407,68 @@ export default {
         const status = message.includes("25 MB") ? 413 :
           message.includes("accepted") || message.includes("must use") ? 415 : 502;
         return jsonResponse({ error: message }, status, headers);
+      }
+    }
+
+    if (url.pathname === "/labels" && request.method === "POST") {
+      try {
+        const authorization = request.headers.get("Authorization") || "";
+        const tokenMatch = authorization.match(/^Bearer\s+(.+)$/i);
+        if (!tokenMatch) return jsonResponse({ error: "GitHub login is required." }, 401, headers);
+
+        const user = await verifyGithubUser(tokenMatch[1]);
+        if (!user) return jsonResponse({ error: "GitHub login has expired. Please sign in again." }, 401, headers);
+
+        let data;
+        try {
+          data = await request.json();
+        } catch {
+          return jsonResponse({ error: "A valid JSON request is required." }, 400, headers);
+        }
+
+        const issueNumber = Number(data.issueNumber);
+        const allowedTypes = new Set(["hiking", "walking", "cycling"]);
+        const allowedDifficulties = new Set(["easy", "normal", "moderate", "hard"]);
+        if (!Number.isSafeInteger(issueNumber) || issueNumber < 1 ||
+            !allowedTypes.has(data.type) || !allowedDifficulties.has(data.difficulty)) {
+          return jsonResponse({ error: "The issue number, route type, or difficulty is invalid." }, 400, headers);
+        }
+
+        const { owner, repo } = repositoryInfo(env);
+        const installationToken = await createInstallationToken(env);
+        const apiRoot = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
+        const githubHeaders = {
+          Authorization: `Bearer ${installationToken}`,
+          Accept: "application/vnd.github+json",
+          "X-GitHub-Api-Version": GITHUB_API_VERSION,
+          "User-Agent": "openroutes-pwa",
+        };
+
+        const issueResponse = await fetch(`${apiRoot}/issues/${issueNumber}`, { headers: githubHeaders });
+        if (!issueResponse.ok) {
+          return jsonResponse({ error: `Could not verify the submitted issue (${issueResponse.status}).` }, 502, headers);
+        }
+        const issue = await issueResponse.json();
+        if (issue.pull_request || issue.user?.login?.toLowerCase() !== user.login.toLowerCase()) {
+          return jsonResponse({ error: "You can only label a route issue that you created." }, 403, headers);
+        }
+        if (typeof issue.body !== "string" || !/geojson:\s*['"]?\[file\]\(https:\/\/github\.com\/[^/]+\/[^/]+\/releases\/download\/inbox\//i.test(issue.body)) {
+          return jsonResponse({ error: "The issue does not look like an OpenRoutes submission." }, 400, headers);
+        }
+
+        const labelResponse = await fetch(`${apiRoot}/issues/${issueNumber}/labels`, {
+          method: "POST",
+          headers: { ...githubHeaders, "Content-Type": "application/json" },
+          body: JSON.stringify({ labels: [data.type, data.difficulty, "route"] }),
+        });
+        if (!labelResponse.ok) {
+          return jsonResponse({ error: `GitHub could not apply route labels (${labelResponse.status}).` }, 502, headers);
+        }
+
+        return jsonResponse({ labels: await labelResponse.json() }, 200, headers);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Label assignment failed.";
+        return jsonResponse({ error: message }, 502, headers);
       }
     }
 

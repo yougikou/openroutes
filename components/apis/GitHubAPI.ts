@@ -357,6 +357,35 @@ export const createIssue = async (routeData: RouteDraft, token: string): Promise
   return resJson;
 };
 
+export const addRouteIssueLabels = async (
+  issueNumber: number,
+  type: RouteDraft['type'],
+  difficulty: RouteDraft['difficulty'],
+  token: string,
+): Promise<void> => {
+  const response = await fetch(`${workerUrl}/labels`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify({ issueNumber, type, difficulty }),
+  });
+
+  const responseText = await response.text();
+  let data: { error?: string };
+  try {
+    data = responseText ? JSON.parse(responseText) as { error?: string } : {};
+  } catch {
+    throw new Error(`Label service returned an unreadable response (${response.status}).`);
+  }
+
+  if (!response.ok) {
+    throw new Error(data.error || `Could not apply route labels (${response.status}).`);
+  }
+};
+
 export const fetchUser = async (token: string): Promise<IssueUser> => {
   const response = await fetch('https://api.github.com/user', {
     headers: {

@@ -11,7 +11,7 @@ import toGeoJSON from '@mapbox/togeojson';
 import tokml from 'geojson-to-kml';
 import type { FeatureCollection } from 'geojson';
 import i18n from '../i18n/i18n';
-import { createIssue, uploadImgFile, uploadGeoJsonFile } from "../apis/GitHubAPI";
+import { createIssue, addRouteIssueLabels, uploadImgFile, uploadGeoJsonFile } from "../apis/GitHubAPI";
 import { readData } from "../apis/StorageAPI";
 import { extractRecordDate, extractGpxMetadataDate, calculateDistance, calculateDuration, validateAndFixGeoJson, getStartEndPoint } from "../apis/GeoDataAPI";
 import Redirector from "../Redirector";
@@ -268,7 +268,7 @@ export default function ShareScreen() {
         geojson: jsonURL,
       }));
 
-      await createIssue({
+      const createdIssue = await createIssue({
         ...routeData,
         coverimg: imgURL,
         geojson: jsonURL,
@@ -276,7 +276,20 @@ export default function ShareScreen() {
         end_point: routeData.end_point
       }, githubToken);
 
+      const issueNumber = (createdIssue as { number?: number } | null)?.number;
+      if (!Number.isSafeInteger(issueNumber)) {
+        throw new Error("GitHub created the issue but did not return its issue number.");
+      }
+
       submitted = true;
+      try {
+        await addRouteIssueLabels(issueNumber as number, routeData.type, routeData.difficulty, githubToken);
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : "Unknown error";
+        onToggleSnackBar(`投稿已创建 (#${issueNumber})，但自动添加路线标签失败：${reason}`);
+        return;
+      }
+
       onToggleSnackBar(i18n.t('share_submit_confirmed'));
     } catch (error) {
       console.error("Error:", error);
