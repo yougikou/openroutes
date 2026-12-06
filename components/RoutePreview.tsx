@@ -1,12 +1,21 @@
 import React from 'react';
-import { StyleSheet, View, useWindowDimensions } from 'react-native';
-import { Button, ProgressBar, Surface, Text, useTheme } from 'react-native-paper';
+import { Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Button, ProgressBar, Surface, Text, useTheme } from 'react-native-paper';
 import type { FeatureCollection, LineString, MultiLineString } from 'geojson';
 import i18n from './i18n/i18n';
 
-export default function RoutePreview({ geojson, isError = false, onRetry }: { geojson: FeatureCollection | null; isError?: boolean; onRetry?: () => void }) {
+export default function RoutePreview({ geojson, isError = false, isArchiving = false, onRetry }: { geojson: FeatureCollection | null; isError?: boolean; isArchiving?: boolean; onRetry?: () => void }) {
   const theme = useTheme();
   const { width: viewportWidth } = useWindowDimensions();
+  if (isArchiving) return <Surface style={[styles.preview, styles.status, { backgroundColor: theme.colors.surfaceVariant }]} elevation={0}>
+    <View style={styles.statusContent}>
+      <View style={styles.archiveMessage}>
+        <ActivityIndicator size="small" />
+        <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>{i18n.t('detail_preview_archiving')}</Text>
+      </View>
+      {onRetry ? <Pressable accessibilityRole="button" onPress={onRetry} style={styles.retryAction}><Text variant="labelLarge" style={{ color: theme.colors.primary }}>{i18n.t('retry')}</Text></Pressable> : null}
+    </View>
+  </Surface>;
   if (isError) return <Surface style={[styles.preview, styles.status, { backgroundColor: theme.colors.surfaceVariant }]} elevation={0}>
     <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>{i18n.t('detail_preview_error')}</Text>
     {onRetry ? <Button compact mode="text" onPress={onRetry}>{i18n.t('retry')}</Button> : null}
@@ -49,4 +58,10 @@ export default function RoutePreview({ geojson, isError = false, onRetry }: { ge
   </Surface>;
 }
 
-const styles = StyleSheet.create({ preview: { borderRadius: 16, padding: 12, overflow: 'hidden' }, status: { minHeight: 120, alignItems: 'center', justifyContent: 'center', gap: 12 } });
+const styles = StyleSheet.create({
+  preview: { borderRadius: 16, padding: 12, overflow: 'hidden' },
+  status: { minHeight: 156, flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12 },
+  statusContent: { alignItems: 'center', justifyContent: 'center', gap: 12 },
+  archiveMessage: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  retryAction: { paddingHorizontal: 12, paddingVertical: 8 },
+});

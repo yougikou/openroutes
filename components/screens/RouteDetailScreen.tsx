@@ -10,7 +10,7 @@ import { RouteIssue, fetchIssueById } from '../apis/GitHubAPI';
 import { saveOfflineMap } from '../../utils/offlineMapUtils';
 import { cacheRouteDetail, getCachedRouteDetail } from '../../utils/RouteCache';
 import { readData } from '../apis/StorageAPI';
-import { convertBlobUrlToRawUrl } from '../../utils/url';
+import { convertBlobUrlToRawUrl, isRouteFilePendingArchive } from '../../utils/url';
 import { downloadFile } from '../../utils/FileHelper';
 import type { FeatureCollection } from 'geojson';
 import togpx from 'togpx';
@@ -100,10 +100,14 @@ export default function RouteDetailScreen() {
   useEffect(() => { void loadRoute(); }, [loadRoute]);
 
   const previewUri = routeItem?.geojson?.uri;
+  const isPendingArchive = isRouteFilePendingArchive(previewUri ?? '');
   const loadPreview = useCallback(async () => {
     setRouteGeoJson(null);
     setPreviewError(false);
     if (!previewUri) return;
+    if (isRouteFilePendingArchive(previewUri)) {
+      return;
+    }
     try {
       const response = await fetch(convertBlobUrlToRawUrl(previewUri));
       if (!response.ok) throw new Error(`GeoJSON request failed (${response.status})`);
@@ -116,9 +120,39 @@ export default function RouteDetailScreen() {
 
   useEffect(() => { void loadPreview(); }, [loadPreview]);
 
+  const retryPreview = useCallback(async () => {
+    if (isPendingArchive && routeItem) {
+      try {
+        const latestIssue = await fetchIssueById(routeItem.number);
+        setRouteItem(latestIssue);
+        cacheRouteDetail(latestIssue);
+      } catch (error) {
+        console.error('Failed to refresh route while its file is being archived', error);
+      }
+      return;
+    }
+    void loadPreview();
+  }, [isPendingArchive, loadPreview, routeItem]);
+
+  const handleViewMap = () => {
+    if (isRouteFilePendingArchive(previewUri ?? '')) {
+      setSnackbarMsg(i18n.t('detail_preview_archiving'));
+      setSnackbarVisible(true);
+      return;
+    }
+    if (routeItem?.geojson?.uri) {
+      router.push({ pathname: '/app/map', params: { url: routeItem.geojson.uri, title: routeItem.title, source: 'detail' } });
+    }
+  };
+
   const exportRoute = async (format: 'gpx' | 'kml') => {
     const uri = routeItem?.geojson?.uri;
     if (!uri) return;
+    if (isRouteFilePendingArchive(uri)) {
+      setSnackbarMsg(i18n.t('detail_preview_archiving'));
+      setSnackbarVisible(true);
+      return;
+    }
     try {
       const response = await fetch(convertBlobUrlToRawUrl(uri));
       if (!response.ok) throw new Error(`GeoJSON request failed (${response.status})`);
@@ -237,10 +271,10 @@ export default function RouteDetailScreen() {
             {routeItem.geojson?.uri && (
                  <View style={{ gap: 12, marginTop: 24 }}>
                      <Text variant="titleMedium" style={{ fontWeight: 'bold' }}>{i18n.t('detail_route_preview')}</Text>
-                     <RoutePreview geojson={routeGeoJson} isError={previewError} onRetry={() => { void loadPreview(); }} />
+                     <RoutePreview geojson={routeGeoJson} isError={previewError} isArchiving={isPendingArchive} onRetry={() => { void retryPreview(); }} />
                      <View style={{ flexDirection: 'row', gap: 8 }}>
-                       <Button style={{ flex: 1 }} mode="outlined" icon="download" onPress={() => void exportRoute('gpx')}>{i18n.t('home_download_gpx')}</Button>
-                       <Button style={{ flex: 1 }} mode="outlined" icon="download" onPress={() => void exportRoute('kml')}>{i18n.t('home_download_kml')}</Button>
+                       <Button style={{ flex: 1 }} mode="outlined" icon="download" onPress={() => void exportRoute('gpx')} disabled={isPendingArchive}>{i18n.t('home_download_gpx')}</Button>
+                       <Button style={{ flex: 1 }} mode="outlined" icon="download" onPress={() => void exportRoute('kml')} disabled={isPendingArchive}>{i18n.t('home_download_kml')}</Button>
                      </View>
                  </View>
             )}
@@ -260,8 +294,8 @@ export default function RouteDetailScreen() {
 
       {routeItem.geojson?.uri && (
         <View style={[styles.bottomActions, { backgroundColor: theme.colors.surface, borderTopColor: theme.colors.outlineVariant, paddingHorizontal: Math.max(16, Math.min(32, (width - 760) / 2)) }]}>
-          <Button mode="contained" icon="map" style={{ flex: 1 }} contentStyle={{ minHeight: 48 }} onPress={() => router.push({ pathname: '/app/map', params: { url: routeItem.geojson.uri, title: routeItem.title, source: 'detail' } })}>{i18n.t('view_in_map')}</Button>
-          {Platform.OS === 'web' && <Button mode="outlined" icon="download" style={{ flex: 1 }} contentStyle={{ minHeight: 48 }} onPress={handleDownloadPress} disabled={downloading}>{i18n.t('offline_download_btn')}</Button>}
+          <Button mode="contained" icon="map" style={{ flex: 1 }} contentStyle={{ minHeight: 48 }} onPress={handleViewMap}>{i18n.t('view_in_map')}</Button>
+          {Platform.OS === 'web' && <Button mode="outlined" icon="download" style={{ flex: 1 }} contentStyle={{ minHeight: 48 }} onPress={handleDownloadPress} disabled={downloading || isPendingArchive}>{i18n.t('offline_download_btn')}</Button>}
       </View>
       )}
 

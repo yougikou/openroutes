@@ -12,7 +12,7 @@ import Redirector from '../Redirector';
 import RouteCard from '../RouteCard';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { downloadFile } from '../../utils/FileHelper';
-import { convertBlobUrlToRawUrl } from '../../utils/url';
+import { convertBlobUrlToRawUrl, isRouteFilePendingArchive } from '../../utils/url';
 import { cacheRouteDetail, getRouteCache, updateRouteCache, resetRouteCache } from '../../utils/RouteCache';
 import PageHeading from '../PageHeading';
 import { layout } from '../designTokens';
@@ -77,6 +77,10 @@ const HomeScreen = (): React.ReactElement => {
 
   const downloadGpxFile = useCallback(
     async (name: string, url?: string | null) => {
+      if (url && isRouteFilePendingArchive(url)) {
+        showSnackbar(i18n.t('detail_preview_archiving'));
+        return;
+      }
       if (!url || url.indexOf('github') === -1) {
         showSnackbar(i18n.t('home_download_prep'));
         return;
@@ -98,6 +102,10 @@ const HomeScreen = (): React.ReactElement => {
 
   const downloadKmlFile = useCallback(
     async (name: string, url?: string | null) => {
+      if (url && isRouteFilePendingArchive(url)) {
+        showSnackbar(i18n.t('detail_preview_archiving'));
+        return;
+      }
       if (!url || url.indexOf('github') === -1) {
         showSnackbar(i18n.t('home_download_prep'));
         return;
@@ -236,6 +244,10 @@ const HomeScreen = (): React.ReactElement => {
 
   const handleMapPress = useCallback(
     async (url: string | null, title: string) => {
+      if (url && isRouteFilePendingArchive(url)) {
+        showSnackbar(i18n.t('detail_preview_archiving'));
+        return;
+      }
       if (!url || url.indexOf('github') === -1) {
         showSnackbar(i18n.t('home_map_prep'));
         return;

@@ -4,3 +4,6 @@ export const convertBlobUrlToRawUrl = (githubBlobUrl: string): string => {
   }
   return githubBlobUrl;
 };
+
+export const isRouteFilePendingArchive = (url: string): boolean =>
+  url.includes('/releases/download/inbox/');
