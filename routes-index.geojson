@@ -6,6 +6,135 @@
       "geometry": {
         "type": "Point",
         "coordinates": [
+          140.278049,
+          35.80785
+        ]
+      },
+      "properties": {
+        "id": 157,
+        "title": "水鸟之路（千叶关东自然步道）",
+        "distance_km": 5.6,
+        "duration_hour": "2",
+        "type": "hiking",
+        "difficulty": "easy"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          140.138116,
+          36.647978
+        ]
+      },
+      "properties": {
+        "id": 156,
+        "title": "山あげ祭之乡巡游路",
+        "distance_km": 8.4,
+        "duration_hour": "3",
+        "type": "hiking",
+        "difficulty": "easy"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          139.009816,
+          36.138971
+        ]
+      },
+      "properties": {
+        "id": 155,
+        "title": "下行溪谷之路（群马关东自然步道 2）",
+        "distance_km": 12.6,
+        "duration_hour": "4",
+        "type": "hiking",
+        "difficulty": "moderate"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          139.036581,
+          36.1265
+        ]
+      },
+      "properties": {
+        "id": 154,
+        "title": "三波石峡之路（群马关东自然步道 1）",
+        "distance_km": 5.9,
+        "duration_hour": "2",
+        "type": "hiking",
+        "difficulty": "easy"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          144.611,
+          43.55276,
+          333.5
+        ]
+      },
+      "properties": {
+        "id": 153,
+        "title": "西别岳山脊往返",
+        "distance_km": 6.3,
+        "duration_hour": "2.5",
+        "type": "hiking",
+        "difficulty": "normal"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          144.353156,
+          43.703447,
+          727.4
+        ]
+      },
+      "properties": {
+        "id": 152,
+        "title": "藻琴山环线",
+        "distance_km": 7.5,
+        "duration_hour": "3.5",
+        "type": "hiking",
+        "difficulty": "easy"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          142.543505,
+          43.726644,
+          348.8
+        ]
+      },
+      "properties": {
+        "id": 151,
+        "title": "岐登牛山观景步道",
+        "distance_km": 2.8,
+        "duration_hour": "2",
+        "type": "hiking",
+        "difficulty": "easy"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
           139.096207,
           34.905392,
           562.451111
