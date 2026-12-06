@@ -3,7 +3,7 @@ import { getLocales } from 'expo-localization';
 import { I18n } from 'i18n-js';
 import { translations, type SupportedLocale } from './supportedLanguages';
 
-const DEFAULT_LOCALE: SupportedLocale = 'ja';
+const DEFAULT_LOCALE: SupportedLocale = 'zh';
 
 const i18n = new I18n(translations);
 i18n.enableFallback = true;
@@ -19,7 +19,10 @@ if (Platform.OS === 'ios' || Platform.OS === 'android') {
     i18n.locale = DEFAULT_LOCALE;
   }
 } else {
-  i18n.locale = DEFAULT_LOCALE;
+  const browserLocale = locales
+    .map(({ languageCode }) => languageCode?.toLowerCase())
+    .find((locale): locale is SupportedLocale => !!locale && locale in translations);
+  i18n.locale = browserLocale ?? DEFAULT_LOCALE;
 }
 
 export default i18n;
