@@ -162,7 +162,7 @@ export const translations: Record<Locale, TranslationDictionary> = {
   },
   zh: {
     bottom_explore: '浏览',
-    bottom_map_search: '地图查找',
+    bottom_map_search: '查找',
     bottom_share: '共享',
     bottom_setting: '设置',
     nav_collapse: '收起导航栏',
@@ -300,7 +300,7 @@ export const translations: Record<Locale, TranslationDictionary> = {
     pwa_install_desc: '在您的设备上安装此应用以获得更好的体验。',
     pwa_install_btn: '安装',
     pwa_dismiss_btn: '暂不安装',
-    bottom_offline: '地图缓存',
+    bottom_offline: '缓存',
     offline_manage_title: '离线地图管理',
     offline_download_btn: '缓存地图',
     offline_downloading: '下载中...',

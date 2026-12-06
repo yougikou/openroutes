@@ -14,12 +14,14 @@ interface MapFilterBarProps {
   onFilterChange: (filters: FilterState) => void;
   visible: boolean;
   setVisible: (visible: boolean) => void;
+  availableWidth?: number;
 }
 
 export default function MapFilterBar({
   onFilterChange,
   visible,
   setVisible,
+  availableWidth,
 }: MapFilterBarProps) {
   const theme = useTheme();
   const { width } = useWindowDimensions();
@@ -95,10 +97,13 @@ export default function MapFilterBar({
   }
 
   // Calculate generic width for container
-  const containerWidth = width - 20;
+  // Keep the overlay compact on desktop: use the viewport on phones, but cap
+  // the panel so it cannot extend behind the left navigation rail or offscreen.
+  const measuredWidth = availableWidth && availableWidth > 0 ? availableWidth : width;
+  const containerWidth = Math.max(0, Math.min(measuredWidth, 680) - 20);
   const SLIDER_MARGIN_HORIZONTAL = 10;
   // 20 is padding of content (10 left + 10 right)
-  const sliderWidth = containerWidth - 20 - (SLIDER_MARGIN_HORIZONTAL * 2);
+  const sliderWidth = Math.max(0, containerWidth - 20 - (SLIDER_MARGIN_HORIZONTAL * 2));
 
   return (
     <View style={[styles.container, { width: containerWidth }]}>

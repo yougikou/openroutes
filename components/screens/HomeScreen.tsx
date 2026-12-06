@@ -10,7 +10,7 @@ import tokml from 'geojson-to-kml';
 import togpx from 'togpx';
 import Redirector from '../Redirector';
 import RouteCard from '../RouteCard';
-import { useRouter, useFocusEffect } from 'expo-router';
+import { useRouter, usePathname } from 'expo-router';
 import { downloadFile } from '../../utils/FileHelper';
 import { convertBlobUrlToRawUrl, isRouteFilePendingArchive } from '../../utils/url';
 import { cacheRouteDetail, getRouteCache, updateRouteCache, resetRouteCache } from '../../utils/RouteCache';
@@ -32,6 +32,7 @@ const INITIAL_SNACKBAR_STATE: SnackbarState = {
 
 const HomeScreen = (): React.ReactElement => {
   const router = useRouter();
+  const pathname = usePathname();
   const theme = useTheme();
   const { width } = useWindowDimensions();
 
@@ -49,23 +50,20 @@ const HomeScreen = (): React.ReactElement => {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const [currentPage, setCurrentPage] = useState(getRouteCache().page);
   const [isLoading, setIsLoading] = useState(false);
+  const [isRestoringScroll, setIsRestoringScroll] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [hasMore, setHasMore] = useState(true);
   const [snackbar, setSnackbar] = useState<SnackbarState>(INITIAL_SNACKBAR_STATE);
   const listRef = useRef<FlashListRef<RouteIssue> | null>(null);
   const requestIdRef = useRef(0);
   const isLoadingRef = useRef(false);
-  const isNavigating = useRef(false);
-  const hasScrolled = useRef(false);
+  const pendingRestoreOffsetRef = useRef<number | null>(null);
+  const restoreFrameRef = useRef<number | null>(null);
   const restoreTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const isNavigatingAwayRef = useRef(false);
 
   // Determine if we are restoring from cache to prevent animation re-run
   const isRestored = useRef(getRouteCache().issues.length > 0);
-
-  // Calculate approximate initial index for FlashList to avoid visual jumps
-  const initialIndex = getRouteCache().scrollOffset > 0
-    ? Math.floor(getRouteCache().scrollOffset / 350)
-    : undefined;
 
   const showSnackbar = useCallback((message: string) => {
     setSnackbar({ isVisible: true, message });
@@ -169,51 +167,52 @@ const HomeScreen = (): React.ReactElement => {
     }
   }, [searchQuery, selectedType]);
 
-  useFocusEffect(
-    useCallback(() => {
-      isNavigating.current = false;
-      hasScrolled.current = false;
+  useLayoutEffect(() => {
+    const isBrowsePath = pathname === '/app' || pathname.endsWith('/app/(tabs)');
+    if (!isBrowsePath) {
+      isNavigatingAwayRef.current = true;
+      return;
+    }
 
-      // Attempt to restore scroll position when screen is focused (handles back navigation without unmount)
-      const cache = getRouteCache();
-      if (cache.issues.length > 0 && cache.scrollOffset > 0 && listRef.current) {
-        if (Platform.OS === 'web') {
-           restoreTimeoutRef.current = setTimeout(() => {
-             if (!hasScrolled.current) {
-               listRef.current?.scrollToOffset({ offset: cache.scrollOffset, animated: false });
-             }
-           }, 100);
-        } else {
-           // For native, usually not needed if view stays mounted, but safe to ensure
-           // requestAnimationFrame(() => {
-           //   listRef.current?.scrollToOffset({ offset: cache.scrollOffset, animated: false });
-           // });
-        }
+    isNavigatingAwayRef.current = false;
+    const cache = getRouteCache();
+    if (cache.issues.length === 0 || cache.scrollOffset <= 0) return;
+
+    const targetOffset = cache.scrollOffset;
+    setIsRestoringScroll(true);
+    pendingRestoreOffsetRef.current = targetOffset;
+    restoreFrameRef.current = requestAnimationFrame(() => {
+      restoreFrameRef.current = requestAnimationFrame(() => {
+        if (pendingRestoreOffsetRef.current !== targetOffset) return;
+        listRef.current?.scrollToOffset({ offset: targetOffset, animated: false });
+        restoreTimeoutRef.current = setTimeout(() => {
+          if (pendingRestoreOffsetRef.current === targetOffset) {
+            pendingRestoreOffsetRef.current = null;
+          }
+          setIsRestoringScroll(false);
+          restoreTimeoutRef.current = null;
+        }, 500);
+      });
+    });
+
+    return () => {
+      if (pendingRestoreOffsetRef.current === targetOffset) {
+        pendingRestoreOffsetRef.current = null;
       }
-    }, [])
-  );
+      if (restoreFrameRef.current !== null) {
+        cancelAnimationFrame(restoreFrameRef.current);
+        restoreFrameRef.current = null;
+      }
+      if (restoreTimeoutRef.current) {
+        clearTimeout(restoreTimeoutRef.current);
+        restoreTimeoutRef.current = null;
+      }
+    };
+  }, [pathname]);
 
   useLayoutEffect(() => {
     const cache = getRouteCache();
-    if (cache.issues.length > 0) {
-      // Restore scroll position precisely if needed
-      if (cache.scrollOffset > 0 && listRef.current) {
-        if (Platform.OS === 'web') {
-          restoreTimeoutRef.current = setTimeout(() => {
-            if (!hasScrolled.current) {
-              listRef.current?.scrollToOffset({ offset: cache.scrollOffset, animated: false });
-            }
-          }, 100);
-        } else {
-          requestAnimationFrame(() => {
-            if (!hasScrolled.current) {
-              listRef.current?.scrollToOffset({ offset: cache.scrollOffset, animated: false });
-            }
-          });
-        }
-      }
-      return;
-    }
+    if (cache.issues.length > 0) return;
     loadIssues();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -221,6 +220,12 @@ const HomeScreen = (): React.ReactElement => {
   const resetAndLoad = useCallback((query = searchQuery, type = selectedType) => {
     requestIdRef.current += 1;
     isLoadingRef.current = false;
+    pendingRestoreOffsetRef.current = null;
+    setIsRestoringScroll(false);
+    if (restoreTimeoutRef.current) {
+      clearTimeout(restoreTimeoutRef.current);
+      restoreTimeoutRef.current = null;
+    }
     resetRouteCache();
     updateRouteCache({ searchQuery: query, typeFilter: type });
     setLoadError(false);
@@ -234,7 +239,11 @@ const HomeScreen = (): React.ReactElement => {
   }, [loadIssues, searchQuery, selectedType]);
 
   const handleToDetail = useCallback((item: RouteIssue) => {
-    isNavigating.current = true;
+    isNavigatingAwayRef.current = true;
+    const scroller = listRef.current?.getScrollableNode() as { scrollTop?: number } | null;
+    if (Platform.OS === 'web' && typeof scroller?.scrollTop === 'number') {
+      updateRouteCache({ scrollOffset: scroller.scrollTop });
+    }
     cacheRouteDetail(item);
     router.push({
       pathname: '/app/detail',
@@ -266,7 +275,11 @@ const HomeScreen = (): React.ReactElement => {
           return;
         }
 
-        isNavigating.current = true;
+        isNavigatingAwayRef.current = true;
+        const scroller = listRef.current?.getScrollableNode() as { scrollTop?: number } | null;
+        if (Platform.OS === 'web' && typeof scroller?.scrollTop === 'number') {
+          updateRouteCache({ scrollOffset: scroller.scrollTop });
+        }
         router.push({
           pathname: '/app/map',
           params: { url: url, title: title, source: 'home' },
@@ -280,33 +293,43 @@ const HomeScreen = (): React.ReactElement => {
   );
 
   const handleScroll = useCallback((event: any) => {
-    if (isNavigating.current) return;
+    if (isNavigatingAwayRef.current) return;
+    const offset = event.nativeEvent.contentOffset.y;
+    const pendingOffset = pendingRestoreOffsetRef.current;
+    if (pendingOffset !== null && Math.abs(offset - pendingOffset) > 1) {
+      return;
+    }
 
+    if (pendingOffset !== null) setIsRestoringScroll(false);
+    updateRouteCache({ scrollOffset: offset });
+  }, []);
+
+  const handleScrollBeginDrag = useCallback(() => {
+    pendingRestoreOffsetRef.current = null;
+    setIsRestoringScroll(false);
     if (restoreTimeoutRef.current) {
       clearTimeout(restoreTimeoutRef.current);
       restoreTimeoutRef.current = null;
     }
-    hasScrolled.current = true;
-
-    const offset = event.nativeEvent.contentOffset.y;
-    updateRouteCache({ scrollOffset: offset });
   }, []);
 
   const renderItem: ListRenderItem<RouteIssue> = useCallback(
     ({ item, index }) => {
       return (
-        <RouteCard
-          item={item}
-          index={index}
-          shouldAnimate={!isRestored.current}
-          onDetailPress={handleToDetail}
-          onGpxPress={downloadGpxFile}
-          onKmlPress={downloadKmlFile}
-          onMapPress={handleMapPress}
-        />
+        <View style={{ width: '100%', maxWidth: contentMaxWidth / numColumns, alignSelf: 'center' }}>
+          <RouteCard
+            item={item}
+            index={index}
+            shouldAnimate={!isRestored.current}
+            onDetailPress={handleToDetail}
+            onGpxPress={downloadGpxFile}
+            onKmlPress={downloadKmlFile}
+            onMapPress={handleMapPress}
+          />
+        </View>
       );
     },
-    [downloadGpxFile, downloadKmlFile, handleToDetail, handleMapPress],
+    [contentMaxWidth, numColumns, downloadGpxFile, downloadKmlFile, handleToDetail, handleMapPress],
   );
 
   const renderFooter = useCallback(() => {
@@ -361,22 +384,26 @@ const HomeScreen = (): React.ReactElement => {
         </View>
       </Surface>
 
-      <View style={[styles.contentContainer, { maxWidth: contentMaxWidth }]}>
+      <View style={[styles.contentContainer, isRestoringScroll && styles.hiddenUntilRestored]}>
           <FlashList<RouteIssue>
             ref={listRef}
             keyExtractor={(item) => item.id.toString()}
             renderItem={renderItem}
             data={issues}
-            ListHeaderComponent={<PageHeading eyebrow={i18n.t('home_eyebrow')} title={i18n.t('title_explore')} subtitle={i18n.t('home_browse_intro')} />}
+            ListHeaderComponent={(
+              <View style={[styles.headerContent, { maxWidth: contentMaxWidth }]}>
+                <PageHeading eyebrow={i18n.t('home_eyebrow')} title={i18n.t('title_explore')} subtitle={i18n.t('home_browse_intro')} />
+              </View>
+            )}
             ListEmptyComponent={renderEmpty}
             numColumns={numColumns}
-            initialScrollIndex={initialIndex}
             onEndReached={() => { if (hasMore && !isLoading) void loadIssues(searchQuery, selectedType); }}
             onEndReachedThreshold={0.5}
             contentContainerStyle={styles.listContent}
             ListFooterComponent={renderFooter}
             showsVerticalScrollIndicator={Platform.OS === 'web'} // Better scroll experience on web
             onScroll={handleScroll}
+            onScrollBeginDrag={handleScrollBeginDrag}
             scrollEventThrottle={16}
           />
       </View>
@@ -416,6 +443,9 @@ const styles = StyleSheet.create({
     flex: 1,
     width: '100%',
     alignSelf: 'center',
+  },
+  hiddenUntilRestored: {
+    opacity: 0,
   },
   loadingContainer: {
     flex: 1,

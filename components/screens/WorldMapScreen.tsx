@@ -213,6 +213,7 @@ const WorldMapScreen: React.FC = () => {
   const [message, setMessage] = useState('');
   const [selectedRoutes, setSelectedRoutes] = useState<any[]>([]);
   const [filterVisible, setFilterVisible] = useState(false);
+  const [mapAreaWidth, setMapAreaWidth] = useState(0);
   const [filters, setFilters] = useState<FilterState>({
     types: new Set(),
     difficulties: new Set(),
@@ -435,7 +436,7 @@ const WorldMapScreen: React.FC = () => {
   const defaultCenter = [20, 0];
 
   return (
-    <View style={styles.container}>
+    <View style={styles.container} onLayout={(event) => setMapAreaWidth(event.nativeEvent.layout.width)}>
        <View style={styles.mapContainer}>
           <MapContainer
             center={defaultCenter}
@@ -488,6 +489,7 @@ const WorldMapScreen: React.FC = () => {
          onFilterChange={setFilters}
          visible={filterVisible}
          setVisible={setFilterVisible}
+         availableWidth={mapAreaWidth}
        />
 
        <Surface style={[styles.routeCountBadge, { backgroundColor: theme.colors.surface }]} elevation={2}>
