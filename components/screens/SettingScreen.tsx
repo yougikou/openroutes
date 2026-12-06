@@ -11,8 +11,26 @@ import { SUPPORTED_LANGUAGES } from '../i18n/supportedLanguages';
 import { useAppTheme, type ThemePreference } from '../ThemeContext';
 import PageHeading from '../PageHeading';
 import { layout } from '../designTokens';
+import Constants from 'expo-constants';
 
 const GITHUB_CLIENT_ID = 'cd019fec05aa5b74ad81';
+const APP_VERSION = Constants.expoConfig?.version ?? '0.0.0';
+
+const compareVersions = (left: string, right: string): number | null => {
+  const parse = (value: string) => {
+    const match = value.match(/^v?(\d+)\.(\d+)\.(\d+)$/);
+    return match ? match.slice(1).map(Number) : null;
+  };
+
+  const leftParts = parse(left);
+  const rightParts = parse(right);
+  if (!leftParts || !rightParts) return null;
+
+  for (let index = 0; index < leftParts.length; index += 1) {
+    if (leftParts[index] !== rightParts[index]) return leftParts[index] > rightParts[index] ? 1 : -1;
+  }
+  return 0;
+};
 
 const SettingScreen = (): React.ReactElement => {
   const theme = useTheme();
@@ -26,6 +44,67 @@ const SettingScreen = (): React.ReactElement => {
   const [isExchanging, setIsExchanging] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isDisclaimerVisible, setIsDisclaimerVisible] = useState(false);
+  const [latestVersion, setLatestVersion] = useState<string | null>(null);
+  const [isRefreshingApp, setIsRefreshingApp] = useState(false);
+
+  const updateAvailable = latestVersion !== null && compareVersions(latestVersion, APP_VERSION) === 1;
+
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+
+    let isMounted = true;
+    const checkLatestVersion = async () => {
+      try {
+        const response = await fetch(`/openroutes/version.json?check=${Date.now()}`, { cache: 'no-store' });
+        if (!response.ok) return;
+        const data = await response.json() as { version?: unknown };
+        if (isMounted && typeof data.version === 'string') setLatestVersion(data.version);
+      } catch {
+        // Keep the current version usable when the update check is offline.
+      }
+    };
+
+    void checkLatestVersion();
+    const intervalId = window.setInterval(() => void checkLatestVersion(), 60_000);
+    window.addEventListener('focus', checkLatestVersion);
+    document.addEventListener('visibilitychange', checkLatestVersion);
+
+    return () => {
+      isMounted = false;
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', checkLatestVersion);
+      document.removeEventListener('visibilitychange', checkLatestVersion);
+    };
+  }, []);
+
+  const handleForceRefresh = async () => {
+    if (Platform.OS !== 'web') return;
+    setIsRefreshingApp(true);
+
+    try {
+      if ('serviceWorker' in navigator) {
+        const registration = await navigator.serviceWorker.getRegistration('/openroutes/');
+        if (registration) {
+          const controllerChanged = new Promise<void>((resolve) => {
+            const timeoutId = window.setTimeout(resolve, 10_000);
+            navigator.serviceWorker.addEventListener('controllerchange', () => {
+              window.clearTimeout(timeoutId);
+              resolve();
+            }, { once: true });
+          });
+          await registration.update();
+          if (registration.waiting) registration.waiting.postMessage({ type: 'SKIP_WAITING' });
+          if (registration.installing || registration.waiting) await controllerChanged;
+        }
+      }
+    } catch (error) {
+      console.warn('Could not update the service worker before refreshing:', error);
+    }
+
+    const refreshUrl = new URL(window.location.href);
+    refreshUrl.searchParams.set('_appRefresh', Date.now().toString());
+    window.location.replace(refreshUrl.toString());
+  };
 
   const handleConnect = () => {
     // Self-contained Auth Flow:
@@ -217,9 +296,20 @@ const SettingScreen = (): React.ReactElement => {
           <Surface style={[styles.card, { backgroundColor: theme.colors.surface }]} elevation={1}>
             <List.Item
               title={i18n.t('setting_version')}
-              description="1.0.0 (Beta)"
+              description={`v${APP_VERSION}`}
               left={(props) => <List.Icon {...props} icon="information-outline" />}
             />
+            {updateAvailable && Platform.OS === 'web' && (
+              <>
+                <Divider />
+                <View style={{ padding: 16, gap: 8 }}>
+                  <Text variant="bodyMedium">{i18n.t('setting_update_available', { version: latestVersion })}</Text>
+                  <Button mode="contained" icon="refresh" loading={isRefreshingApp} disabled={isRefreshingApp} onPress={() => void handleForceRefresh()}>
+                    {i18n.t('setting_force_refresh')}
+                  </Button>
+                </View>
+              </>
+            )}
             <Divider />
             <List.Item
               title={i18n.t('setting_opensource')}

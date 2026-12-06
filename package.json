@@ -1,6 +1,6 @@
 {
   "name": "openroutes",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "main": "expo-router/entry",
   "scripts": {
     "start": "expo start",
@@ -9,7 +9,7 @@
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
     "deploy": "gh-pages -t -d dist",
-    "predeploy": "expo export -p web && node scripts/build-sw.js"
+    "predeploy": "expo export -p web && node scripts/write-version.js && node scripts/build-sw.js"
   },
   "dependencies": {
     "@mapbox/togeojson": "^0.16.2",

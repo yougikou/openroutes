@@ -10,6 +10,7 @@ const buildSW = () => {
     ],
     // Explicitly override globIgnores to allow caching assets in node_modules (e.g., expo-vector-icons)
     globIgnores: [
+      '**/version.json',
       '**/sw.js',
       '**/sw.js.map',
       '**/workbox-*.js',
