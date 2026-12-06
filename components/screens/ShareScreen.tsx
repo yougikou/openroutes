@@ -505,7 +505,7 @@ export default function ShareScreen() {
 
       {/* Responsive FAB Container */}
       {(!editDraft && routeData.geojsonData && routeData.name) ? (
-        <View pointerEvents="box-none" style={[styles.fabContainer, { maxWidth: contentMaxWidth }]}>
+        <View pointerEvents="box-none" style={styles.fabContainer}>
           <FAB
             icon="send"
             label={githubToken ? i18n.t('share_submit') : i18n.t('share_connect_to_submit')}
@@ -571,10 +571,8 @@ const styles = StyleSheet.create({
   fabContainer: {
     position: 'absolute',
     bottom: 0,
-    right: 0,
     left: 0,
-    alignSelf: 'center',
-    width: '100%',
+    right: 0,
     height: 100, // Touch area
     justifyContent: 'flex-end',
     alignItems: 'flex-end',
