@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useRoute } from '@react-navigation/native';
 import { useRouter } from 'expo-router';
 import { StyleSheet, View, ScrollView, Alert, Platform, Pressable, useWindowDimensions, KeyboardAvoidingView, BackHandler } from 'react-native';
@@ -13,7 +13,7 @@ import type { FeatureCollection } from 'geojson';
 import i18n from '../i18n/i18n';
 import { createIssue, addRouteIssueLabels, uploadImgFile, uploadGeoJsonFile } from "../apis/GitHubAPI";
 import { readData } from "../apis/StorageAPI";
-import { extractRecordDate, extractGpxMetadataDate, calculateDistance, calculateDuration, validateAndFixGeoJson, getStartEndPoint } from "../apis/GeoDataAPI";
+import { extractRecordDate, extractGpxMetadataDate, calculateDistance, calculateDuration, estimateDurationFromDistance, validateAndFixGeoJson, getStartEndPoint } from "../apis/GeoDataAPI";
 import Redirector from "../Redirector";
 import { DOMParser } from '@xmldom/xmldom';
 import { downloadFile } from '../../utils/FileHelper';
@@ -24,11 +24,12 @@ import RoutePreview from '../RoutePreview';
 // ... RouteData type definitions
 type RouteData = {
   name: string | null;
-  type: 'hiking' | 'walking' | 'cycling';
-  difficulty: 'easy' | 'normal' | 'moderate' | 'hard';
+  type: 'hiking' | 'walking' | 'cycling' | null;
+  difficulty: 'easy' | 'normal' | 'moderate' | 'hard' | null;
   date: Date | null;
   distance_km: number | string | null;
   duration_hour: number | string | null;
+  durationSource: 'recorded' | 'estimated' | 'manual';
   description: string | null;
   fileInfo: string | null;
   originFileName: string | null;
@@ -44,11 +45,12 @@ type RouteData = {
 
 const initialRouteData: RouteData = {
   name: null,
-  type: 'hiking',
-  difficulty: 'easy',
+  type: null,
+  difficulty: null,
   date: null,
   distance_km: null,
   duration_hour: null,
+  durationSource: 'estimated',
   description: null,
   fileInfo: null,
   originFileName: null,
@@ -68,6 +70,9 @@ export default function ShareScreen() {
   const { width } = useWindowDimensions();
   const isDesktop = width >= layout.desktop;
   const contentMaxWidth = isDesktop ? 1000 : layout.reading;
+  const scrollViewRef = useRef<ScrollView>(null);
+  const [sectionContainerY, setSectionContainerY] = useState(0);
+  const [reviewCardY, setReviewCardY] = useState(0);
 
   const [routeData, setRouteData] = React.useState<RouteData>(initialRouteData);
   const [githubToken, setGithubToken] = useState<string | null>(null);
@@ -81,10 +86,14 @@ export default function ShareScreen() {
 
 
   const updateRouteData = <K extends keyof RouteData>(key: K, value: RouteData[K]) => {
-    setRouteData((prevRouteData) => ({
-      ...prevRouteData,
-      [key]: value,
-    }));
+    setRouteData((previous) => {
+      const next = { ...previous, [key]: value } as RouteData;
+      if ((key === 'type' || key === 'distance_km') && previous.durationSource === 'estimated') {
+        next.duration_hour = estimateDurationFromDistance(Number(next.distance_km), next.type);
+        next.durationSource = 'estimated';
+      }
+      return next;
+    });
   };
 
   const beginEditing = () => {
@@ -92,7 +101,36 @@ export default function ShareScreen() {
   };
 
   const updateEditDraft = <K extends keyof RouteData>(key: K, value: RouteData[K]) => {
-    setEditDraft((current) => current ? { ...current, [key]: value } : current);
+    setEditDraft((current) => {
+      if (!current) return current;
+      if (key === 'duration_hour') {
+        return {
+          ...current,
+          [key]: value === '' ? null : value,
+          durationSource: 'manual',
+        };
+      }
+      const next = { ...current, [key]: value } as RouteData;
+      if (key === 'distance_km' && current.durationSource === 'estimated') {
+        next.duration_hour = estimateDurationFromDistance(Number(next.distance_km), next.type);
+        next.durationSource = 'estimated';
+      }
+      return next;
+    });
+  };
+
+  const requestSubmit = () => {
+    if (!routeData.type || !routeData.difficulty) {
+      onToggleSnackBar(i18n.t('share_review_incomplete'));
+      scrollViewRef.current?.scrollTo({ y: sectionContainerY + reviewCardY, animated: true });
+      return;
+    }
+    if (!routeData.name?.trim() || !routeData.date) {
+      onToggleSnackBar(i18n.t('share_submit_required'));
+      scrollViewRef.current?.scrollTo({ y: sectionContainerY + reviewCardY, animated: true });
+      return;
+    }
+    setSubmitDialogVisible(true);
   };
 
   const hasUnsavedEditChanges = () => {
@@ -103,7 +141,8 @@ export default function ShareScreen() {
       || editDraft.description !== routeData.description
       || (editDraft.date?.getTime() ?? null) !== (routeData.date?.getTime() ?? null)
       || String(editDraft.distance_km ?? '') !== String(routeData.distance_km ?? '')
-      || String(editDraft.duration_hour ?? '') !== String(routeData.duration_hour ?? '');
+      || String(editDraft.duration_hour ?? '') !== String(routeData.duration_hour ?? '')
+      || editDraft.durationSource !== routeData.durationSource;
   };
 
   const closeEditor = () => {
@@ -143,6 +182,15 @@ export default function ShareScreen() {
         return;
       }
 
+      updateRouteData('type', null);
+      updateRouteData('difficulty', null);
+      updateRouteData('duration_hour', null);
+      updateRouteData('durationSource', 'estimated');
+      updateRouteData('geojsonData', null);
+      updateRouteData('date', null);
+      updateRouteData('distance_km', null);
+      updateRouteData('start_point', null);
+      updateRouteData('end_point', null);
       const baseName = asset.name.split('.').slice(0, -1).join('.');
       updateRouteData('originFileName', baseName);
       updateRouteData('name', baseName);
@@ -157,19 +205,29 @@ export default function ShareScreen() {
         const fixedData = validateAndFixGeoJson(convertedData);
 
         const recordDate = extractRecordDate(fixedData) ?? metadataDate;
-        updateRouteData('date', recordDate ?? null);
-
         const distance = calculateDistance(fixedData);
-        updateRouteData('distance_km', distance > 0 ? distance : null);
-
-        const duration = calculateDuration(fixedData);
-        updateRouteData('duration_hour', duration > 0 ? duration : null);
-
+        const recordedDuration = calculateDuration(fixedData);
+        const duration = recordedDuration ?? estimateDurationFromDistance(distance, null);
         const { start_point, end_point } = getStartEndPoint(fixedData);
-        updateRouteData('start_point', start_point);
-        updateRouteData('end_point', end_point);
-
-        updateRouteData('geojsonData', fixedData);
+        const isReplacingRoute = routeData.geojsonData !== null;
+        const nextRouteData: RouteData = {
+          ...(isReplacingRoute ? initialRouteData : routeData),
+          name: baseName,
+          originFileName: baseName,
+          fileInfo: `File: ${asset.name} Size: ${sizeKb} kb`,
+          type: null,
+          difficulty: null,
+          date: recordDate,
+          distance_km: distance > 0 ? distance : null,
+          duration_hour: duration,
+          durationSource: recordedDuration === null ? 'estimated' : 'recorded',
+          geojsonData: fixedData,
+          start_point,
+          end_point,
+        };
+        // Replace route state from one complete parsed snapshot so a new file
+        // cannot inherit metadata from the route that was previously open.
+        setRouteData(nextRouteData);
       };
 
       const parseFile = (fileContent: string) => {
@@ -270,6 +328,11 @@ export default function ShareScreen() {
         routeData.date === null ||
         routeData.name === null || routeData.name.trim().length === 0) {
         throw new Error(`Input data invalid. Geojson: ${routeData.geojsonData != null} Course date: ${routeData.date} Course name: ${routeData.name})`);
+      }
+
+      if (!routeData.type || !routeData.difficulty) {
+        onToggleSnackBar(i18n.t('share_review_incomplete'));
+        return;
       }
 
       if (!githubToken) {
@@ -393,12 +456,13 @@ export default function ShareScreen() {
           updateDraft={updateEditDraft}
           onCancel={closeEditor}
           onSave={saveEditor}
+          canSave={Boolean(editDraft.name?.trim() && editDraft.date)}
           discardVisible={discardDialogVisible}
           setDiscardVisible={setDiscardDialogVisible}
           onDiscard={() => { setDiscardDialogVisible(false); setEditDraft(null); }}
           contentMaxWidth={contentMaxWidth}
         />
-      ) : <ScrollView contentContainerStyle={{ alignItems: 'center', paddingBottom: 100 }}>
+      ) : <ScrollView ref={scrollViewRef} contentContainerStyle={{ alignItems: 'center', paddingBottom: 100 }}>
         <View style={{ width: '100%', maxWidth: contentMaxWidth, padding: 16 }}>
           <PageHeading eyebrow={i18n.t('share_eyebrow')} title={i18n.t('title_share')} subtitle={i18n.t('share_page_intro')} />
 
@@ -414,7 +478,7 @@ export default function ShareScreen() {
             </Surface>
           )}
 
-          <View>
+          <View onLayout={(event) => setSectionContainerY(event.nativeEvent.layout.y)}>
             {/* SECTION 1: UPLOAD */}
             <Surface style={[styles.sectionCard, { backgroundColor: theme.colors.surface, borderColor: theme.colors.outlineVariant }]} elevation={0}>
             <View style={[styles.sectionHeader, { borderBottomColor: theme.colors.outlineVariant }]}>
@@ -462,7 +526,11 @@ export default function ShareScreen() {
 
 
           {/* SECTION 2: ROUTE INFORMATION */}
-          <Surface style={[styles.sectionCard, { backgroundColor: theme.colors.surface, borderColor: theme.colors.outlineVariant }]} elevation={0}>
+          <Surface
+            onLayout={(event) => setReviewCardY(event.nativeEvent.layout.y)}
+            style={[styles.sectionCard, { backgroundColor: theme.colors.surface, borderColor: theme.colors.outlineVariant }]}
+            elevation={0}
+          >
             <View style={[styles.sectionHeader, { borderBottomColor: theme.colors.outlineVariant }]}>
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
                 <Text variant="titleMedium" style={{ fontWeight: 'bold', color: theme.colors.onSurface }}>{i18n.t('share_course_desc')}</Text>
@@ -476,11 +544,22 @@ export default function ShareScreen() {
               <Text variant="titleLarge" style={{ fontWeight: 'bold', marginBottom: 16 }}>
                 {routeData.name || i18n.t('share_card_no_title')}
               </Text>
-              <RouteDashboard date={routeData.date} distance={routeData.distance_km} duration={routeData.duration_hour} theme={theme} />
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 14 }}>
-                <Chip compact icon={routeData.type === 'cycling' ? 'bicycle' : routeData.type === 'walking' ? 'walk' : 'hiking'}>{i18n.t(routeData.type)}</Chip>
-                <Chip compact icon="signal-cellular-3">{i18n.t(routeData.difficulty)}</Chip>
-              </View>
+              <RouteDashboard date={routeData.date} distance={routeData.distance_km} duration={routeData.duration_hour} durationEstimated={routeData.durationSource === 'estimated' && routeData.duration_hour != null} theme={theme} />
+              {routeData.geojsonData && (
+                <View style={{ gap: 12, marginTop: 16 }}>
+                  <View style={{ gap: 8 }}>
+                    <Text variant="labelLarge" style={{ color: theme.colors.onSurface }}>{i18n.t('share_course_name')} *</Text>
+                    <RouteTypeButtons routeData={routeData} updateRouteData={updateRouteData} />
+                  </View>
+                  <View style={{ gap: 8 }}>
+                    <Text variant="labelLarge" style={{ color: theme.colors.onSurface }}>{i18n.t('label_difficulty')} *</Text>
+                    <RouteDifficultButtons routeData={routeData} updateRouteData={updateRouteData} />
+                  </View>
+                  {!routeData.name?.trim() || !routeData.date
+                    ? <Text variant="bodySmall" style={{ color: theme.colors.error }}>{i18n.t('share_submit_required')}</Text>
+                    : (!routeData.type || !routeData.difficulty) && <Text variant="bodySmall" style={{ color: theme.colors.error }}>{i18n.t('share_review_incomplete')}</Text>}
+                </View>
+              )}
               <Divider style={{ marginVertical: 16 }} />
               <Text variant="titleSmall" style={{ fontWeight: '700', marginBottom: 4, color: theme.colors.onSurface }}>
                 {i18n.t('share_detailed_info')}
@@ -511,8 +590,8 @@ export default function ShareScreen() {
             label={githubToken ? i18n.t('share_submit') : i18n.t('share_connect_to_submit')}
             style={[styles.fab, { backgroundColor: theme.colors.primary }]}
             color={theme.colors.onPrimary}
-            disabled={isProcessing}
-            onPress={() => githubToken ? setSubmitDialogVisible(true) : router.push('/app/setting')}
+            disabled={isProcessing || !routeData.type || !routeData.difficulty}
+            onPress={() => githubToken ? requestSubmit() : router.push('/app/setting')}
           />
         </View>
       ) : null}
@@ -652,7 +731,7 @@ const formatShareDate = (date: Date | null) => date
   ? `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
   : '';
 
-const ShareEditView = ({ draft, updateDraft, onCancel, onSave, discardVisible, setDiscardVisible, onDiscard, contentMaxWidth }) => {
+const ShareEditView = ({ draft, updateDraft, onCancel, onSave, canSave, discardVisible, setDiscardVisible, onDiscard, contentMaxWidth }) => {
   const theme = useTheme();
   const { width } = useWindowDimensions();
   const [showDatePicker, setShowDatePicker] = useState(false);
@@ -682,6 +761,8 @@ const ShareEditView = ({ draft, updateDraft, onCancel, onSave, discardVisible, s
     const date = new Date(year, month - 1, day);
     if (date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day) updateDraft('date', date);
   };
+
+  const openDatePicker = () => setShowDatePicker(true);
 
   const updateNumber = (key: 'distance_km' | 'duration_hour', value: string) => {
     if (/^\d*\.?\d{0,1}$/.test(value) || value === '') updateDraft(key, value);
@@ -720,18 +801,50 @@ const ShareEditView = ({ draft, updateDraft, onCancel, onSave, discardVisible, s
       <View style={{ flex: 1, width: '100%', maxWidth: contentMaxWidth, alignSelf: 'center' }}>
         <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 20, paddingBottom: 24 }} keyboardShouldPersistTaps="handled" keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}>
           <Text variant="titleMedium" style={{ fontWeight: '700', marginBottom: 16, color: theme.colors.onSurface }}>{i18n.t('share_overview_heading')}</Text>
-          <TextInput style={{ marginBottom: 16 }} mode="outlined" label={i18n.t('share_route_name_label')} value={draft.name ?? ''} maxLength={50} onChangeText={(value) => updateDraft('name', value)} />
-          <TextInput style={{ marginBottom: 16 }} mode="outlined" label={i18n.t('share_record_date')} value={dateText} placeholder="YYYY-MM-DD" onChangeText={updateDateText} right={<TextInput.Icon icon="calendar" onPress={() => setShowDatePicker(true)} />} />
+          <TextInput style={{ marginBottom: 16 }} mode="outlined" label={`${i18n.t('share_route_name_label')} *`} value={draft.name ?? ''} maxLength={50} onChangeText={(value) => updateDraft('name', value)} />
+          <TextInput style={{ marginBottom: 16 }} mode="outlined" label={`${i18n.t('share_record_date')} *`} value={dateText} placeholder="YYYY-MM-DD" onChangeText={updateDateText} right={<TextInput.Icon icon="calendar" onPress={openDatePicker} />} />
           <HelperText type="error" visible={!isDateTextValid} style={{ marginTop: -16, marginBottom: 8 }}>{i18n.t('share_invalid_date')}</HelperText>
-          {showDatePicker && <DateTimePicker value={draft.date ?? new Date()} mode="date" display="default" onChange={(_event, selectedDate) => { setShowDatePicker(false); if (selectedDate) updateDraft('date', selectedDate); }} />}
+          {showDatePicker && Platform.OS !== 'web' && <DateTimePicker value={draft.date ?? new Date()} mode="date" display="default" onChange={(_event, selectedDate) => { setShowDatePicker(false); if (selectedDate) updateDraft('date', selectedDate); }} />}
+          {Platform.OS === 'web' && (
+            <Portal>
+              <Dialog visible={showDatePicker} onDismiss={() => setShowDatePicker(false)}>
+                <Dialog.Title>{i18n.t('share_date_picker_title')}</Dialog.Title>
+                <Dialog.Content>
+                  <input
+                    type="date"
+                    aria-label={i18n.t('share_record_date')}
+                    value={isDateTextValid ? dateText : ''}
+                    onChange={(event) => {
+                      const value = event.currentTarget.value;
+                      if (!value) return;
+                      updateDateText(value);
+                      setShowDatePicker(false);
+                    }}
+                    style={{
+                      display: 'block',
+                      width: '100%',
+                      height: 52,
+                      boxSizing: 'border-box',
+                      padding: '0 12px',
+                      color: theme.colors.onSurface,
+                      backgroundColor: theme.colors.surface,
+                      border: `1px solid ${theme.colors.outline}`,
+                      borderRadius: 4,
+                      font: 'inherit',
+                    }}
+                  />
+                </Dialog.Content>
+                <Dialog.Actions>
+                  <Button onPress={() => setShowDatePicker(false)}>{i18n.t('share_date_picker_cancel')}</Button>
+                </Dialog.Actions>
+              </Dialog>
+            </Portal>
+          )}
           <View style={{ flexDirection: width < 360 ? 'column' : 'row', gap: 8 }}>
             <TextInput style={{ flex: 1, marginBottom: 16 }} mode="outlined" keyboardType="decimal-pad" label={i18n.t('share_course_distance')} value={draft.distance_km == null ? '' : String(draft.distance_km)} onChangeText={(value) => updateNumber('distance_km', value)} right={<TextInput.Affix text="km" />} />
             <TextInput style={{ flex: 1, marginBottom: 16 }} mode="outlined" keyboardType="decimal-pad" label={i18n.t('share_course_duration')} value={draft.duration_hour == null ? '' : String(draft.duration_hour)} onChangeText={(value) => updateNumber('duration_hour', value)} right={<TextInput.Affix text="h" />} />
           </View>
-          <Text variant="labelLarge" style={{ marginBottom: 8, color: theme.colors.secondary }}>{i18n.t('label_type')}</Text>
-          <RouteTypeButtons routeData={draft} updateRouteData={updateDraft} />
-          <Text variant="labelLarge" style={{ marginBottom: 8, marginTop: 20, color: theme.colors.secondary }}>{i18n.t('label_difficulty')}</Text>
-          <RouteDifficultButtons routeData={draft} updateRouteData={updateDraft} />
+          {draft.durationSource === 'estimated' && draft.duration_hour != null && <HelperText type="info" visible style={{ marginTop: -14, marginBottom: 8 }}>{i18n.t('share_duration_estimate_hint')}</HelperText>}
           <Divider style={{ marginVertical: 24 }} />
           <Text variant="titleMedium" style={{ fontWeight: '700', marginBottom: 12, color: theme.colors.onSurface }}>{i18n.t('share_detailed_info_optional')}</Text>
           <TextInput
@@ -749,9 +862,9 @@ const ShareEditView = ({ draft, updateDraft, onCancel, onSave, discardVisible, s
           />
         </ScrollView>
         <Surface elevation={2} style={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: Platform.OS === 'ios' ? 24 : 12, backgroundColor: theme.colors.surface, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.colors.outlineVariant }}>
-          <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 12, width: '100%', maxWidth: 600, alignSelf: 'center' }}>
+          <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 12, width: '100%', maxWidth: 600, alignSelf: 'center' }}>
             <Button onPress={onCancel}>{i18n.t('share_cancel_edit')}</Button>
-            <Button mode="contained" onPress={onSave} disabled={!isDateTextValid}>{i18n.t('share_save_changes')}</Button>
+            <Button mode="contained" onPress={onSave} disabled={!isDateTextValid || !canSave}>{i18n.t('share_save_changes')}</Button>
           </View>
         </Surface>
       </View>
@@ -769,7 +882,7 @@ const ShareEditView = ({ draft, updateDraft, onCancel, onSave, discardVisible, s
   );
 };
 
-const RouteDashboard = ({ date, distance, duration, theme }) => {
+const RouteDashboard = ({ date, distance, duration, durationEstimated, theme }) => {
   const { width } = useWindowDimensions();
   const isSmallScreen = width < 380;
 
@@ -828,8 +941,8 @@ const RouteDashboard = ({ date, distance, duration, theme }) => {
       </View>
       <View style={styles.divider} />
       <View style={styles.item}>
-        <Text style={styles.unitStyle}>{i18n.t('share_course_duration')}</Text>
-        <Text style={styles.textStyle}>{duration ? duration : "-"} <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>h</Text></Text>
+        <Text style={styles.unitStyle}>{durationEstimated ? i18n.t('share_duration_estimated') : i18n.t('share_course_duration')}</Text>
+        <Text style={styles.textStyle}>{duration !== null && duration !== '' ? duration : "-"} <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>h</Text></Text>
       </View>
     </View>
   );

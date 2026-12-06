@@ -4,6 +4,22 @@ import type { Feature, FeatureCollection, LineString, MultiLineString } from 'ge
 type TimedFeature = Feature<LineString, { coordTimes?: string[] }>;
 
 type AnyFeature = FeatureCollection['features'][number];
+export type RouteType = 'hiking' | 'walking' | 'cycling' | null;
+
+// Simple average travel speeds used only for a clearly labeled, editable estimate.
+const AVERAGE_SPEED_KMH: Record<Exclude<RouteType, null>, number> = {
+  hiking: 3,
+  walking: 4,
+  cycling: 15,
+};
+
+export const estimateDurationFromDistance = (distanceKm: number, routeType: RouteType): number | null => {
+  if (!Number.isFinite(distanceKm) || distanceKm <= 0) return null;
+
+  const averageSpeed = routeType ? AVERAGE_SPEED_KMH[routeType] : AVERAGE_SPEED_KMH.walking;
+  const roundedHours = Math.round((distanceKm / averageSpeed) * 10) / 10;
+  return Math.max(0.1, roundedHours);
+};
 
 export const extractRecordDate = (geojson: FeatureCollection): Date | null => {
   const match = /\d{4}-\d{2}-\d{2}/.exec(JSON.stringify(geojson));
@@ -45,20 +61,33 @@ export const calculateDistance = (geojson: FeatureCollection): number => {
   return parseFloat(totalDistance.toFixed(1));
 };
 
-export const calculateDuration = (geojson: FeatureCollection): number => {
-  let totalTime = 0;
+export const calculateDuration = (geojson: FeatureCollection): number | null => {
+  let totalDurationMs = 0;
 
   geojson.features.forEach((feature) => {
     const times = (feature as TimedFeature).properties?.coordTimes;
-    if (Array.isArray(times) && times.length > 1) {
-      const startTime = new Date(times[0]);
-      const endTime = new Date(times[times.length - 1]);
-      const duration = (endTime.getTime() - startTime.getTime()) / 3600000;
-      totalTime += duration;
-    }
+    if (!Array.isArray(times) || times.length < 2) return;
+
+    let startTime = Number.POSITIVE_INFINITY;
+    let endTime = Number.NEGATIVE_INFINITY;
+    let validTimestampCount = 0;
+    times.forEach((time) => {
+      const timestamp = new Date(time).getTime();
+      if (!Number.isFinite(timestamp)) return;
+      startTime = Math.min(startTime, timestamp);
+      endTime = Math.max(endTime, timestamp);
+      validTimestampCount += 1;
+    });
+    if (validTimestampCount < 2) return;
+
+    const durationMs = endTime - startTime;
+    if (durationMs > 0) totalDurationMs += durationMs;
   });
 
-  return parseFloat(totalTime.toFixed(1));
+  if (totalDurationMs <= 0) return null;
+
+  const roundedHours = Math.round((totalDurationMs / 3600000) * 10) / 10;
+  return Math.max(0.1, roundedHours);
 };
 
 export const getStartEndPoint = (geojson: FeatureCollection): { start_point: number[] | null, end_point: number[] | null } => {
