@@ -13,6 +13,27 @@ export const extractRecordDate = (geojson: FeatureCollection): Date | null => {
   return null;
 };
 
+export const extractGpxMetadataDate = (xmlDoc: Document): Date | null => {
+  const localName = (element: Element) =>
+    (element.localName || element.nodeName.split(':').pop() || '').toLowerCase();
+
+  const elements = Array.from(xmlDoc.getElementsByTagName('*'));
+  for (const metadata of elements.filter((element) => localName(element) === 'metadata')) {
+    const times = Array.from(metadata.getElementsByTagName('*'))
+      .filter((element) => localName(element) === 'time');
+
+    for (const time of times) {
+      const value = time.textContent?.trim();
+      if (!value) continue;
+
+      const date = new Date(value);
+      if (!Number.isNaN(date.getTime())) return date;
+    }
+  }
+
+  return null;
+};
+
 export const calculateDistance = (geojson: FeatureCollection): number => {
   let totalDistance = 0;
   geojson.features.forEach((feature) => {

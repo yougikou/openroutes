@@ -13,7 +13,7 @@ import type { FeatureCollection } from 'geojson';
 import i18n from '../i18n/i18n';
 import { createIssue, uploadImgFile, uploadGeoJsonFile } from "../apis/GitHubAPI";
 import { readData } from "../apis/StorageAPI";
-import { extractRecordDate, calculateDistance, calculateDuration, validateAndFixGeoJson, getStartEndPoint } from "../apis/GeoDataAPI";
+import { extractRecordDate, extractGpxMetadataDate, calculateDistance, calculateDuration, validateAndFixGeoJson, getStartEndPoint } from "../apis/GeoDataAPI";
 import Redirector from "../Redirector";
 import { DOMParser } from '@xmldom/xmldom';
 import { downloadFile } from '../../utils/FileHelper';
@@ -116,14 +116,14 @@ export default function ShareScreen() {
       const sizeKb = asset.size ? asset.size / 1000 : 0;
       updateRouteData('fileInfo', 'File: ' + asset.name + ' Size: ' + sizeKb + ' kb');
 
-      const handleGeoJson = (convertedData: FeatureCollection | null) => {
+      const handleGeoJson = (convertedData: FeatureCollection | null, metadataDate: Date | null = null) => {
         if (!convertedData) {
           return;
         }
 
         const fixedData = validateAndFixGeoJson(convertedData);
 
-        const recordDate = extractRecordDate(fixedData);
+        const recordDate = extractRecordDate(fixedData) ?? metadataDate;
         updateRouteData('date', recordDate ?? null);
 
         const distance = calculateDistance(fixedData);
@@ -148,7 +148,8 @@ export default function ShareScreen() {
         } else if (asset.name.endsWith('.kml')) {
           convertedData = toGeoJSON.kml(xmlDoc) as FeatureCollection;
         }
-        handleGeoJson(convertedData);
+        const metadataDate = asset.name.endsWith('.gpx') ? extractGpxMetadataDate(xmlDoc) : null;
+        handleGeoJson(convertedData, metadataDate);
       };
 
       if (Platform.OS === 'web' && asset.file) {
