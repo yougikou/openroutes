@@ -1,12 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { useRoute } from '@react-navigation/native';
 import { useRouter } from 'expo-router';
-import { StyleSheet, View, ScrollView, Alert, Platform, Pressable, useWindowDimensions } from 'react-native';
+import { StyleSheet, View, ScrollView, Alert, Platform, Pressable, useWindowDimensions, KeyboardAvoidingView, BackHandler } from 'react-native';
 import { Image } from 'expo-image';
 import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from "expo-image-picker";
 import DateTimePicker from '@react-native-community/datetimepicker';
-import { Appbar, Text, TextInput, Chip, Menu, SegmentedButtons, Button, Surface, Snackbar, ActivityIndicator, Portal, Dialog, FAB, Modal, Card, HelperText, IconButton, useTheme, Divider } from 'react-native-paper';
+import { Appbar, Text, TextInput, Chip, Menu, SegmentedButtons, Button, Surface, Snackbar, ActivityIndicator, Portal, Dialog, FAB, HelperText, IconButton, useTheme, Divider } from 'react-native-paper';
 import toGeoJSON from '@mapbox/togeojson';
 import tokml from 'geojson-to-kml';
 import type { FeatureCollection } from 'geojson';
@@ -76,8 +76,8 @@ export default function ShareScreen() {
   const [isCheckDialogVisible, setCheckDialogVisible] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
 
-  const [dashEditModalVisible, setDashEditModalVisible] = useState(false);
-  const [descEditModalVisible, setDescEditModalVisible] = useState(false);
+  const [editDraft, setEditDraft] = useState<RouteData | null>(null);
+  const [discardDialogVisible, setDiscardDialogVisible] = useState(false);
 
 
   const updateRouteData = <K extends keyof RouteData>(key: K, value: RouteData[K]) => {
@@ -85,6 +85,39 @@ export default function ShareScreen() {
       ...prevRouteData,
       [key]: value,
     }));
+  };
+
+  const beginEditing = () => {
+    setEditDraft({ ...routeData });
+  };
+
+  const updateEditDraft = <K extends keyof RouteData>(key: K, value: RouteData[K]) => {
+    setEditDraft((current) => current ? { ...current, [key]: value } : current);
+  };
+
+  const hasUnsavedEditChanges = () => {
+    if (!editDraft) return false;
+    return editDraft.name !== routeData.name
+      || editDraft.type !== routeData.type
+      || editDraft.difficulty !== routeData.difficulty
+      || editDraft.description !== routeData.description
+      || (editDraft.date?.getTime() ?? null) !== (routeData.date?.getTime() ?? null)
+      || String(editDraft.distance_km ?? '') !== String(routeData.distance_km ?? '')
+      || String(editDraft.duration_hour ?? '') !== String(routeData.duration_hour ?? '');
+  };
+
+  const closeEditor = () => {
+    if (hasUnsavedEditChanges()) {
+      setDiscardDialogVisible(true);
+      return;
+    }
+    setEditDraft(null);
+  };
+
+  const saveEditor = () => {
+    if (editDraft) setRouteData((current) => ({ ...current, ...editDraft }));
+    setEditDraft(null);
+    setDiscardDialogVisible(false);
   };
 
   const [menuVisible, setMenuVisible] = useState(false);
@@ -320,19 +353,24 @@ export default function ShareScreen() {
     fetchToken();
   }, [route]);
 
-  // Adjust FAB position for desktop/web safety
-  const fabStyle = {
-    position: 'absolute',
-    margin: 16,
-    right: 0,
-    bottom: 0, // In safe area
-  };
+  useEffect(() => {
+    if (!editDraft || Platform.OS !== 'android') return;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (discardDialogVisible) {
+        setDiscardDialogVisible(false);
+        return true;
+      }
+      closeEditor();
+      return true;
+    });
+    return () => subscription.remove();
+  }, [editDraft, discardDialogVisible]);
 
   return (
     <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
       <Redirector />
       {/* Responsive Header */}
-      <Surface style={[styles.headerContainer, { backgroundColor: theme.colors.surface }]} elevation={2}>
+      {!editDraft && <Surface style={[styles.headerContainer, { backgroundColor: theme.colors.surface }]} elevation={2}>
         <View style={[styles.headerContent, { maxWidth: contentMaxWidth }]}>
           <Appbar.Header style={{ backgroundColor: 'transparent', elevation: 0 }}>
             {routeData.geojsonData && (
@@ -347,9 +385,20 @@ export default function ShareScreen() {
             <Appbar.Action icon="github" color={githubToken ? theme.colors.primary : theme.colors.outline} accessibilityLabel={i18n.t('setting_account')} onPress={() => router.push('/app/setting')} />
           </Appbar.Header>
         </View>
-      </Surface>
+      </Surface>}
 
-      <ScrollView contentContainerStyle={{ alignItems: 'center', paddingBottom: 100 }}>
+      {editDraft ? (
+        <ShareEditView
+          draft={editDraft}
+          updateDraft={updateEditDraft}
+          onCancel={closeEditor}
+          onSave={saveEditor}
+          discardVisible={discardDialogVisible}
+          setDiscardVisible={setDiscardDialogVisible}
+          onDiscard={() => { setDiscardDialogVisible(false); setEditDraft(null); }}
+          contentMaxWidth={contentMaxWidth}
+        />
+      ) : <ScrollView contentContainerStyle={{ alignItems: 'center', paddingBottom: 100 }}>
         <View style={{ width: '100%', maxWidth: contentMaxWidth, padding: 16 }}>
           <PageHeading eyebrow={i18n.t('share_eyebrow')} title={i18n.t('title_share')} subtitle={i18n.t('share_page_intro')} />
 
@@ -369,7 +418,7 @@ export default function ShareScreen() {
             {/* SECTION 1: UPLOAD */}
             <Surface style={[styles.sectionCard, { backgroundColor: theme.colors.surface, borderColor: theme.colors.outlineVariant }]} elevation={0}>
             <View style={[styles.sectionHeader, { borderBottomColor: theme.colors.outlineVariant }]}>
-              <Text variant="titleMedium" style={{ fontWeight: 'bold', color: theme.colors.onSurface }}>1. {i18n.t('share_upload_file')}</Text>
+              <Text variant="titleMedium" style={{ fontWeight: 'bold', color: theme.colors.onSurface }}>{i18n.t('share_upload_file')}</Text>
             </View>
 
             <View style={styles.uploadRow}>
@@ -412,12 +461,12 @@ export default function ShareScreen() {
           </Surface>
 
 
-          {/* SECTION 2: STATS */}
+          {/* SECTION 2: ROUTE INFORMATION */}
           <Surface style={[styles.sectionCard, { backgroundColor: theme.colors.surface, borderColor: theme.colors.outlineVariant }]} elevation={0}>
             <View style={[styles.sectionHeader, { borderBottomColor: theme.colors.outlineVariant }]}>
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                <Text variant="titleMedium" style={{ fontWeight: 'bold', color: theme.colors.onSurface }}>2. {i18n.t('share_course_desc')}</Text>
-                <Button mode="text" compact onPress={() => setDashEditModalVisible(true)} disabled={!routeData.geojsonData}>
+                <Text variant="titleMedium" style={{ fontWeight: 'bold', color: theme.colors.onSurface }}>{i18n.t('share_course_desc')}</Text>
+                <Button mode="text" compact onPress={beginEditing} disabled={!routeData.geojsonData}>
                   {i18n.t('edit')}
                 </Button>
               </View>
@@ -428,45 +477,25 @@ export default function ShareScreen() {
                 {routeData.name || i18n.t('share_card_no_title')}
               </Text>
               <RouteDashboard date={routeData.date} distance={routeData.distance_km} duration={routeData.duration_hour} theme={theme} />
-            </View>
-          </Surface>
-
-          {/* SECTION 3: CATEGORY & TITLE */}
-          <Surface style={[styles.sectionCard, { backgroundColor: theme.colors.surface, borderColor: theme.colors.outlineVariant }]} elevation={0}>
-            <View style={[styles.sectionHeader, { borderBottomColor: theme.colors.outlineVariant }]}>
-              <Text variant="titleMedium" style={{ fontWeight: 'bold', color: theme.colors.onSurface }}>3. {i18n.t('share_course_name')}</Text>
-            </View>
-            <View style={{ padding: 16 }}>
-              <Text variant="labelMedium" style={{ marginBottom: 8, color: theme.colors.secondary }}>{i18n.t('label_type')}</Text>
-              <RouteTypeButtons routeData={routeData} updateRouteData={updateRouteData} />
-
-              <Text variant="labelMedium" style={{ marginBottom: 8, marginTop: 16, color: theme.colors.secondary }}>{i18n.t('label_difficulty')}</Text>
-              <RouteDifficultButtons routeData={routeData} updateRouteData={updateRouteData} />
-            </View>
-          </Surface>
-
-          {/* SECTION 4: DESCRIPTION */}
-          <Surface style={[styles.sectionCard, { backgroundColor: theme.colors.surface, borderColor: theme.colors.outlineVariant }]} elevation={0}>
-            <View style={[styles.sectionHeader, { borderBottomColor: theme.colors.outlineVariant }]}>
-              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                <Text variant="titleMedium" style={{ fontWeight: 'bold', color: theme.colors.onSurface }}>4. {i18n.t('share_detailed_info')}</Text>
-                <IconButton icon="pencil-outline" size={20} onPress={() => setDescEditModalVisible(true)} />
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 14 }}>
+                <Chip compact icon={routeData.type === 'cycling' ? 'bicycle' : routeData.type === 'walking' ? 'walk' : 'hiking'}>{i18n.t(routeData.type)}</Chip>
+                <Chip compact icon="signal-cellular-3">{i18n.t(routeData.difficulty)}</Chip>
               </View>
-            </View>
-            <View style={{ padding: 16 }}>
-              <Pressable onPress={() => setDescEditModalVisible(true)} style={{ minHeight: 80, paddingVertical: 8 }}>
-                {routeData.description ? (
-                  <Text variant="bodyLarge">{routeData.description}</Text>
-                ) : (
-                  <Text variant="bodyLarge" style={{ color: theme.colors.outline, fontStyle: 'italic' }}>{i18n.t('share_card_no_desc') || i18n.t('share_tap_to_desc')}</Text>
-                )}
-              </Pressable>
+              <Divider style={{ marginVertical: 16 }} />
+              <Text variant="titleSmall" style={{ fontWeight: '700', marginBottom: 4, color: theme.colors.onSurface }}>
+                {i18n.t('share_detailed_info')}
+              </Text>
+              {routeData.description ? (
+                <Text variant="bodyLarge" numberOfLines={4} style={{ paddingVertical: 8 }}>{routeData.description}</Text>
+              ) : (
+                <Text variant="bodyLarge" style={{ color: theme.colors.outline, fontStyle: 'italic', paddingVertical: 8 }}>{i18n.t('share_card_no_desc')}</Text>
+              )}
             </View>
           </Surface>
           </View>
 
         </View>
-      </ScrollView>
+      </ScrollView>}
 
       <ProgressCircle isProcessing={isProcessing} />
 
@@ -474,11 +503,8 @@ export default function ShareScreen() {
         {snackbar.message}
       </Snackbar>
 
-      <DashEditModal isVisible={dashEditModalVisible} setVisible={setDashEditModalVisible} routeData={routeData} updateRouteData={updateRouteData} />
-      <DescEditModal isVisible={descEditModalVisible} setVisible={setDescEditModalVisible} routeData={routeData} updateRouteData={updateRouteData} />
-
       {/* Responsive FAB Container */}
-      {(routeData.geojsonData && routeData.name) ? (
+      {(!editDraft && routeData.geojsonData && routeData.name) ? (
         <View pointerEvents="box-none" style={[styles.fabContainer, { maxWidth: contentMaxWidth }]}>
           <FAB
             icon="send"
@@ -624,145 +650,124 @@ const RouteDifficultButtons = ({ routeData, updateRouteData }) => {
 };
 
 
-const DescEditModal = ({ isVisible, setVisible, routeData, updateRouteData }) => {
+const formatShareDate = (date: Date | null) => date
+  ? `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+  : '';
+
+const ShareEditView = ({ draft, updateDraft, onCancel, onSave, discardVisible, setDiscardVisible, onDiscard, contentMaxWidth }) => {
   const theme = useTheme();
-  const styles = StyleSheet.create({
-    containerStyle: {
-      alignSelf: 'center',
-      width: '90%',
-      maxWidth: 600,
-      backgroundColor: theme.colors.surface,
-      padding: 24,
-      borderRadius: 16,
-      height: '60%'
-    },
-  });
+  const { width } = useWindowDimensions();
+  const [showDatePicker, setShowDatePicker] = useState(false);
+  const [dateText, setDateText] = useState(formatShareDate(draft.date));
+  const [descriptionHeight, setDescriptionHeight] = useState(180);
+  const isDateTextValid = !dateText || (() => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateText)) return false;
+    const [year, month, day] = dateText.split('-').map(Number);
+    const date = new Date(year, month - 1, day);
+    return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day;
+  })();
 
-  return (
-    <Portal>
-      <Modal visible={isVisible} onDismiss={() => setVisible(false)} contentContainerStyle={styles.containerStyle}>
-        <Text variant="titleMedium" style={{ marginBottom: 16, fontWeight: 'bold' }}>{i18n.t('share_course_desc')}</Text>
-        <TextInput mode="outlined"
-          multiline={true}
-          style={{ flex: 1, backgroundColor: 'transparent' }}
-          placeholder={i18n.t('share_desc_placeholder')}
-          value={routeData.description}
-          onChangeText={(value) => updateRouteData('description', value)} />
-        <View style={{ flexDirection: 'row', justifyContent: 'flex-end', marginTop: 16 }}>
-          <Button onPress={() => setVisible(false)}>{i18n.t('share_done')}</Button>
-        </View>
-      </Modal>
-    </Portal>
-  );
-};
+  useEffect(() => setDateText(formatShareDate(draft.date)), [draft.date]);
 
-const DashEditModal = ({ isVisible, setVisible, routeData, updateRouteData }) => {
-  const theme = useTheme();
-  const styles = StyleSheet.create({
-    containerStyle: {
-      alignSelf: 'center',
-      width: '90%',
-      maxWidth: 500,
-      backgroundColor: theme.colors.surface,
-      padding: 24,
-      borderRadius: 16
-    },
-    input: {
-      marginBottom: 16,
+  const updateDateText = (value: string) => {
+    const digits = value.replace(/\D/g, '').slice(0, 8);
+    const formatted = digits.length > 6
+      ? `${digits.slice(0, 4)}-${digits.slice(4, 6)}-${digits.slice(6)}`
+      : digits.length > 4 ? `${digits.slice(0, 4)}-${digits.slice(4)}` : digits;
+    setDateText(formatted);
+    if (!formatted) {
+      updateDraft('date', null);
+      return;
     }
-  });
-
-  const onChangeNumText = (key, value) => {
-    const regex = /^\d*\.?\d{0,1}$/;
-    if (regex.test(value) || value === '') {
-      updateRouteData(key, value);
-    }
-  }
-
-  const formatDate = (date) => {
-    if (date) {
-      let formattedDate = date.getFullYear() + "-" + (date.getMonth() + 1).toString().padStart(2, '0') + "-" + date.getDate().toString().padStart(2, '0');
-      return formattedDate;
-    }
-    return '';
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(formatted)) return;
+    const [year, month, day] = formatted.split('-').map(Number);
+    const date = new Date(year, month - 1, day);
+    if (date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day) updateDraft('date', date);
   };
 
-  const [show, setShow] = useState(false);
-  const [dateStr, setDateStr] = useState(formatDate(routeData.date));
+  const updateNumber = (key: 'distance_km' | 'duration_hour', value: string) => {
+    if (/^\d*\.?\d{0,1}$/.test(value) || value === '') updateDraft(key, value);
+  };
 
   useEffect(() => {
-    setDateStr(formatDate(routeData.date));
-  }, [routeData.date]);
+    if (Platform.OS !== 'web') return;
 
-  const onChange = (event, selectedDate) => {
-    const currentDate = selectedDate || routeData.date || new Date();
-    setShow(false);
-    updateRouteData('date', currentDate);
-  };
+    const frame = requestAnimationFrame(() => {
+      const textarea = typeof document !== 'undefined'
+        ? document.getElementById('share-route-description')
+        : null;
+      if (textarea?.tagName !== 'TEXTAREA' || typeof textarea.scrollHeight !== 'number') return;
 
-  const onTextChange = (value) => {
-    const digits = value.replace(/\D/g, '');
-    let formatted = digits;
-    if (digits.length > 4) {
-      formatted = digits.slice(0, 4) + '-' + digits.slice(4);
-    }
-    if (digits.length > 6) {
-      formatted = formatted.slice(0, 7) + '-' + digits.slice(6, 8);
-    }
+      const textAreaElement = textarea as HTMLTextAreaElement;
+      // Let the browser recompute the intrinsic size so deleting text can shrink it.
+      textAreaElement.style.height = 'auto';
+      const nextHeight = draft.description
+        ? Math.max(180, Math.ceil(textAreaElement.scrollHeight))
+        : 180;
+      textAreaElement.style.height = `${nextHeight}px`;
+      setDescriptionHeight(nextHeight);
+    });
 
-    setDateStr(formatted);
-    if (formatted.match(/^\d{4}-\d{2}-\d{2}$/) != null) {
-      updateRouteData('date', new Date(formatted));
-    }
-  };
+    return () => cancelAnimationFrame(frame);
+  }, [width, draft.description]);
 
   return (
-    <Portal>
-      <Modal visible={isVisible} onDismiss={() => setVisible(false)} contentContainerStyle={styles.containerStyle}>
-        <Text variant="headlineSmall" style={{ marginBottom: 20, fontWeight: 'bold' }}>{i18n.t('share_edit_dialog_title')}</Text>
-
-        <TextInput style={styles.input} mode="outlined"
-          label={i18n.t('share_route_name_label')} value={routeData.name}
-          onChangeText={(value) => updateRouteData('name', value)} right={<TextInput.Affix text="/50" />} />
-
-        <TextInput style={styles.input} mode="outlined"
-          label={i18n.t('share_record_date')} value={dateStr}
-          onChangeText={(value) => onTextChange(value)}
-          right={<TextInput.Icon icon="calendar" onPress={() => setShow(true)} />}
-        />
-
-        {show && (
-          <DateTimePicker
-            testID="dateTimePicker"
-            value={routeData.date ?? new Date()}
-            mode="date"
-            display="default"
-            onChange={onChange}
+    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <Surface style={{ backgroundColor: theme.colors.surface }} elevation={2}>
+        <Appbar.Header style={{ backgroundColor: 'transparent' }}>
+          <Appbar.BackAction onPress={onCancel} />
+          <Appbar.Content title={i18n.t('share_edit_dialog_title')} />
+        </Appbar.Header>
+      </Surface>
+      <View style={{ flex: 1, width: '100%', maxWidth: contentMaxWidth, alignSelf: 'center' }}>
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 20, paddingBottom: 24 }} keyboardShouldPersistTaps="handled" keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}>
+          <Text variant="titleMedium" style={{ fontWeight: '700', marginBottom: 16, color: theme.colors.onSurface }}>{i18n.t('share_overview_heading')}</Text>
+          <TextInput style={{ marginBottom: 16 }} mode="outlined" label={i18n.t('share_route_name_label')} value={draft.name ?? ''} maxLength={50} onChangeText={(value) => updateDraft('name', value)} />
+          <TextInput style={{ marginBottom: 16 }} mode="outlined" label={i18n.t('share_record_date')} value={dateText} placeholder="YYYY-MM-DD" onChangeText={updateDateText} right={<TextInput.Icon icon="calendar" onPress={() => setShowDatePicker(true)} />} />
+          <HelperText type="error" visible={!isDateTextValid} style={{ marginTop: -16, marginBottom: 8 }}>{i18n.t('share_invalid_date')}</HelperText>
+          {showDatePicker && <DateTimePicker value={draft.date ?? new Date()} mode="date" display="default" onChange={(_event, selectedDate) => { setShowDatePicker(false); if (selectedDate) updateDraft('date', selectedDate); }} />}
+          <View style={{ flexDirection: width < 360 ? 'column' : 'row', gap: 8 }}>
+            <TextInput style={{ flex: 1, marginBottom: 16 }} mode="outlined" keyboardType="decimal-pad" label={i18n.t('share_course_distance')} value={draft.distance_km == null ? '' : String(draft.distance_km)} onChangeText={(value) => updateNumber('distance_km', value)} right={<TextInput.Affix text="km" />} />
+            <TextInput style={{ flex: 1, marginBottom: 16 }} mode="outlined" keyboardType="decimal-pad" label={i18n.t('share_course_duration')} value={draft.duration_hour == null ? '' : String(draft.duration_hour)} onChangeText={(value) => updateNumber('duration_hour', value)} right={<TextInput.Affix text="h" />} />
+          </View>
+          <Text variant="labelLarge" style={{ marginBottom: 8, color: theme.colors.secondary }}>{i18n.t('label_type')}</Text>
+          <RouteTypeButtons routeData={draft} updateRouteData={updateDraft} />
+          <Text variant="labelLarge" style={{ marginBottom: 8, marginTop: 20, color: theme.colors.secondary }}>{i18n.t('label_difficulty')}</Text>
+          <RouteDifficultButtons routeData={draft} updateRouteData={updateDraft} />
+          <Divider style={{ marginVertical: 24 }} />
+          <Text variant="titleMedium" style={{ fontWeight: '700', marginBottom: 12, color: theme.colors.onSurface }}>{i18n.t('share_detailed_info_optional')}</Text>
+          <TextInput
+            nativeID="share-route-description"
+            mode="outlined"
+            multiline
+            scrollEnabled={false}
+            style={{ height: descriptionHeight, textAlignVertical: 'top' }}
+            placeholder={i18n.t('share_desc_placeholder')}
+            value={draft.description ?? ''}
+            onChangeText={(value) => updateDraft('description', value)}
+            onContentSizeChange={({ nativeEvent }) => {
+              if (Platform.OS !== 'web') setDescriptionHeight(Math.max(180, Math.ceil(nativeEvent.contentSize.height)));
+            }}
           />
-        )}
-
-        <View style={{ flexDirection: 'row', gap: 16 }}>
-          <View style={{ flex: 1 }}>
-            <TextInput style={styles.input} mode="outlined" keyboardType="decimal-pad"
-              label={i18n.t('share_course_distance')} value={routeData.distance_km ? String(routeData.distance_km) : ''}
-              onChangeText={(value) => onChangeNumText('distance_km', value)}
-              right={<TextInput.Affix text="km" />}
-            />
+        </ScrollView>
+        <Surface elevation={2} style={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: Platform.OS === 'ios' ? 24 : 12, backgroundColor: theme.colors.surface, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.colors.outlineVariant }}>
+          <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 12, width: '100%', maxWidth: 600, alignSelf: 'center' }}>
+            <Button onPress={onCancel}>{i18n.t('share_cancel_edit')}</Button>
+            <Button mode="contained" onPress={onSave} disabled={!isDateTextValid}>{i18n.t('share_save_changes')}</Button>
           </View>
-          <View style={{ flex: 1 }}>
-            <TextInput style={styles.input} mode="outlined" keyboardType="decimal-pad"
-              label={i18n.t('share_course_duration')} value={routeData.duration_hour ? String(routeData.duration_hour) : ''}
-              onChangeText={(value) => onChangeNumText('duration_hour', value)}
-              right={<TextInput.Affix text="h" />}
-            />
-          </View>
-        </View>
-
-        <View style={{ flexDirection: 'row', justifyContent: 'flex-end', marginTop: 8 }}>
-          <Button mode="contained" onPress={() => setVisible(false)}>{i18n.t('share_save_changes')}</Button>
-        </View>
-      </Modal>
-    </Portal>
+        </Surface>
+      </View>
+      <Portal>
+        <Dialog visible={discardVisible} onDismiss={() => setDiscardVisible(false)}>
+          <Dialog.Title>{i18n.t('share_discard_title')}</Dialog.Title>
+          <Dialog.Content><Text>{i18n.t('share_discard_message')}</Text></Dialog.Content>
+          <Dialog.Actions>
+            <Button onPress={() => setDiscardVisible(false)}>{i18n.t('share_cancel_edit')}</Button>
+            <Button onPress={onDiscard}>{i18n.t('share_discard_changes')}</Button>
+          </Dialog.Actions>
+        </Dialog>
+      </Portal>
+    </KeyboardAvoidingView>
   );
 };
 
