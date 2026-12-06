@@ -300,6 +300,62 @@
         "type": "cycling",
         "difficulty": "normal"
       }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          140.06602,
+          35.638415,
+          0
+        ]
+      },
+      "properties": {
+        "id": 160,
+        "title": "稲毛海岸公園散策",
+        "distance_km": 7.2,
+        "duration_hour": 2.2,
+        "type": "walking",
+        "difficulty": "easy"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          139.545588,
+          35.309077
+        ]
+      },
+      "properties": {
+        "id": 159,
+        "title": "稻村崎・沿礁海岸之路",
+        "distance_km": 6.5,
+        "duration_hour": 2.2,
+        "type": "hiking",
+        "difficulty": "easy"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          140.072095,
+          35.670839,
+          0
+        ]
+      },
+      "properties": {
+        "id": 158,
+        "title": "美浜区〜花見川公園サイクリング",
+        "distance_km": 5.2,
+        "duration_hour": 0.8,
+        "type": "cycling",
+        "difficulty": "easy"
+      }
     }
   ]
 }
