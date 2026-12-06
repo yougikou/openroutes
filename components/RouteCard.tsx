@@ -14,7 +14,7 @@ interface RouteCardProps {
   onDetailPress: (item: RouteIssue) => void;
   onGpxPress: (title: string, uri: string | null) => void;
   onKmlPress: (title: string, uri: string | null) => void;
-  onMapPress: (uri: string | null, title: string) => void;
+  onMapPress: (uri: string | null, title: string, routeId: number) => void;
 }
 
 const RouteCard = memo(({ item, index, shouldAnimate = true, onDetailPress, onGpxPress, onKmlPress, onMapPress }: RouteCardProps) => {
@@ -118,7 +118,7 @@ const RouteCard = memo(({ item, index, shouldAnimate = true, onDetailPress, onGp
               <Button mode="contained" compact icon="arrow-right" onPress={(event) => { event.stopPropagation(); onDetailPress(item); }} style={{ flex: 1 }} contentStyle={{ minHeight: 44 }}>
                 {i18n.t('view_details')}
               </Button>
-              <Button mode="outlined" compact icon="map-search-outline" accessibilityLabel={i18n.t('view_in_map')} onPress={(event) => { event.stopPropagation(); onMapPress(geoJsonUri, item.title); }} disabled={!geoJsonUri} style={{ flex: 1 }} contentStyle={{ minHeight: 44 }}>
+              <Button mode="outlined" compact icon="map-search-outline" accessibilityLabel={i18n.t('view_in_map')} onPress={(event) => { event.stopPropagation(); onMapPress(geoJsonUri, item.title, item.number); }} disabled={!geoJsonUri} style={{ flex: 1 }} contentStyle={{ minHeight: 44 }}>
                 {i18n.t('route_card_map_short')}
               </Button>
               <Menu

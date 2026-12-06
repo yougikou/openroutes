@@ -19,6 +19,7 @@ jobs:
     env:
       EXPO_PUBLIC_GITHUB_OWNER: ${{ github.event_name == 'push' && secrets.EXPO_PUBLIC_GITHUB_OWNER || '' }}
       EXPO_PUBLIC_GITHUB_REPO: ${{ github.event_name == 'push' && secrets.EXPO_PUBLIC_GITHUB_REPO || '' }}
+      EXPO_PUBLIC_GA_MEASUREMENT_ID: ${{ vars.EXPO_PUBLIC_GA_MEASUREMENT_ID || 'G-1HTJ05548S' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4

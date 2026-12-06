@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { View, ScrollView, StyleSheet, useWindowDimensions, Platform, Linking } from 'react-native';
 import { Appbar, Text, Avatar, Button, Surface, Chip, Divider, useTheme, Portal, Dialog, ProgressBar, Snackbar } from 'react-native-paper';
 import { useRouter, useLocalSearchParams } from 'expo-router';
@@ -16,6 +16,7 @@ import type { FeatureCollection } from 'geojson';
 import togpx from 'togpx';
 import tokml from 'geojson-to-kml';
 import RoutePreview from '../RoutePreview';
+import { trackRouteOpen } from '../../utils/analytics';
 
 export default function RouteDetailScreen() {
   const router = useRouter();
@@ -33,6 +34,13 @@ export default function RouteDetailScreen() {
   const [showConfirm, setShowConfirm] = useState(false);
   const [snackbarVisible, setSnackbarVisible] = useState(false);
   const [snackbarMsg, setSnackbarMsg] = useState('');
+  const trackedRouteId = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!routeItem || trackedRouteId.current === routeItem.number) return;
+    trackedRouteId.current = routeItem.number;
+    trackRouteOpen(routeItem.number, routeItem.title, 'detail');
+  }, [routeItem]);
 
   const handleDownloadPress = () => {
      setShowConfirm(true);
@@ -141,7 +149,7 @@ export default function RouteDetailScreen() {
       return;
     }
     if (routeItem?.geojson?.uri) {
-      router.push({ pathname: '/app/map', params: { url: routeItem.geojson.uri, title: routeItem.title, source: 'detail' } });
+      router.push({ pathname: '/app/map', params: { url: routeItem.geojson.uri, title: routeItem.title, routeId: routeItem.number.toString(), source: 'detail' } });
     }
   };
 

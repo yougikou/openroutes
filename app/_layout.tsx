@@ -1,8 +1,27 @@
 import React, { useEffect } from 'react';
 import { Platform } from 'react-native';
-import { Stack } from 'expo-router';
+import { Stack, usePathname } from 'expo-router';
 import { LanguageProvider } from '../components/i18n/LanguageContext';
 import { ThemeProvider } from '../components/ThemeContext';
+
+function AnalyticsPageView(): null {
+  const pathname = usePathname();
+
+  useEffect(() => {
+    if (Platform.OS !== 'web' || !process.env.EXPO_PUBLIC_GA_MEASUREMENT_ID || typeof window.gtag !== 'function') {
+      return;
+    }
+
+    const pagePath = window.location.pathname;
+    window.gtag('event', 'page_view', {
+      page_path: pagePath,
+      page_location: `${window.location.origin}${pagePath}`,
+      page_title: pagePath,
+    });
+  }, [pathname]);
+
+  return null;
+}
 
 export default function RootLayout(): React.ReactElement {
   useEffect(() => {
@@ -26,6 +45,7 @@ export default function RootLayout(): React.ReactElement {
   return (
     <LanguageProvider>
       <ThemeProvider>
+        <AnalyticsPageView />
         <Stack screenOptions={{ headerShown: false }}>
           <Stack.Screen name="index" />
           <Stack.Screen name="app" />

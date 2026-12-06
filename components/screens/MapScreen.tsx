@@ -4,6 +4,7 @@ import { ActivityIndicator, FAB, Text, useTheme, Button } from 'react-native-pap
 import { useRouter } from 'expo-router';
 import * as Location from 'expo-location';
 import { convertBlobUrlToRawUrl } from '../../utils/url';
+import { trackRouteOpen } from '../../utils/analytics';
 
 // Only import Leaflet modules on Web to avoid Metro bundler issues on Native
 let MapContainer: any, TileLayer: any, GeoJSON: any, CircleMarker: any, Circle: any, Popup: any, Marker: any, useMap: any, L: any;
@@ -186,9 +187,10 @@ interface MapScreenProps {
   title?: string;
   source?: string;
   standalone?: string;
+  routeId?: string;
 }
 
-const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone }) => {
+const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, routeId }) => {
   const theme = useTheme();
   const router = useRouter();
   const [geoJsonData, setGeoJsonData] = useState<any>(null);
@@ -197,6 +199,19 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone })
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [mapInstance, setMapInstance] = useState<any>(null);
+  const trackedRouteId = React.useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!geoJsonData || !routeId || (source === 'detail' && standalone !== 'true')) return;
+    if (trackedRouteId.current === routeId) return;
+    trackedRouteId.current = routeId;
+    const routeSource = standalone === 'true'
+      ? 'shared_map'
+      : source === 'home' || source === 'offline'
+        ? source
+        : 'map';
+    trackRouteOpen(routeId, title ?? '', routeSource);
+  }, [geoJsonData, routeId, source, standalone, title]);
 
   // Inject Leaflet CSS
   useEffect(() => {

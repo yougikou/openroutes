@@ -53,6 +53,7 @@ export default function OfflineMapsScreen() {
         params: {
             url: item.geojson.uri,
             title: item.title,
+            routeId: item.number.toString(),
             source: 'offline'
         }
      });

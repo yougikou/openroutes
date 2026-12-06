@@ -252,7 +252,7 @@ const HomeScreen = (): React.ReactElement => {
   }, [router]);
 
   const handleMapPress = useCallback(
-    async (url: string | null, title: string) => {
+    async (url: string | null, title: string, routeId: number) => {
       if (url && isRouteFilePendingArchive(url)) {
         showSnackbar(i18n.t('detail_preview_archiving'));
         return;
@@ -282,7 +282,7 @@ const HomeScreen = (): React.ReactElement => {
         }
         router.push({
           pathname: '/app/map',
-          params: { url: url, title: title, source: 'home' },
+          params: { url: url, title: title, routeId: routeId.toString(), source: 'home' },
         });
       } catch (error) {
         console.error('Failed to verify GeoJSON', error);
