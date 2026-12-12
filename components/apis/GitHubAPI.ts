@@ -102,6 +102,14 @@ const fallbackRepoInfo = {
   repo: 'openroutes',
 };
 
+const getWorkerUrl = (): string => {
+  const workerUrl = process.env.EXPO_PUBLIC_GITHUB_AUTH_WORKER_URL?.trim().replace(/\/+$/, '');
+  if (!workerUrl) {
+    throw new Error('GitHub Auth Worker URL is missing. Set EXPO_PUBLIC_GITHUB_AUTH_WORKER_URL.');
+  }
+  return workerUrl;
+};
+
 const resolveRepoInfo = () => {
   const owner = process.env.EXPO_PUBLIC_GITHUB_OWNER || fallbackRepoInfo.owner;
   const repo = process.env.EXPO_PUBLIC_GITHUB_REPO || fallbackRepoInfo.repo;
@@ -351,7 +359,11 @@ export const createIssue = async (routeData: RouteDraft, token: string): Promise
     const message = typeof resJson === 'object' && resJson !== null && 'message' in resJson
       ? String((resJson as { message: unknown }).message)
       : response.statusText;
-    throw new Error(`Failed to create issue: ${response.status} ${message}`);
+    const error = new Error(`Failed to create issue: ${response.status} ${message}`) as Error & {
+      cleanupUploadedAssets?: boolean;
+    };
+    error.cleanupUploadedAssets = response.status >= 400 && response.status < 500;
+    throw error;
   }
 
   return resJson;
@@ -363,7 +375,7 @@ export const addRouteIssueLabels = async (
   difficulty: RouteDraft['difficulty'],
   token: string,
 ): Promise<void> => {
-  const response = await fetch(`${workerUrl}/labels`, {
+  const response = await fetch(`${getWorkerUrl()}/labels`, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${token}`,
@@ -402,11 +414,9 @@ export const fetchUser = async (token: string): Promise<IssueUser> => {
 };
 
 export const exchangeToken = async (code: string): Promise<void> => {
-  const workerUrl = 'https://github-auth-worker.yougikou.workers.dev/exchange-token';
-
   try {
     await deleteData('github_access_token');
-    const response = await fetch(workerUrl, {
+    const response = await fetch(`${getWorkerUrl()}/exchange-token`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -437,7 +447,10 @@ export const exchangeToken = async (code: string): Promise<void> => {
   }
 };
 
-const workerUrl = 'https://github-auth-worker.yougikou.workers.dev';
+export interface InboxUpload {
+  url: string;
+  cleanupToken: string;
+}
 
 const uploadToInbox = async (
   token: string,
@@ -445,8 +458,8 @@ const uploadToInbox = async (
   fileName: string,
   contentType: string,
   body: BodyInit,
-): Promise<string> => {
-  const url = `${workerUrl}/upload?type=${type}&name=${encodeURIComponent(fileName)}`;
+): Promise<InboxUpload> => {
+  const url = `${getWorkerUrl()}/upload?type=${type}&name=${encodeURIComponent(fileName)}`;
   const response = await fetch(url, {
     method: 'POST',
     headers: {
@@ -458,9 +471,9 @@ const uploadToInbox = async (
   });
 
   const responseText = await response.text();
-  let data: { url?: string; error?: string };
+  let data: { url?: string; cleanupToken?: string; error?: string };
   try {
-    data = responseText ? JSON.parse(responseText) as { url?: string; error?: string } : {};
+    data = responseText ? JSON.parse(responseText) as { url?: string; cleanupToken?: string; error?: string } : {};
   } catch {
     throw new Error(`Upload service returned an unreadable response (${response.status}).`);
   }
@@ -468,15 +481,15 @@ const uploadToInbox = async (
   if (!response.ok) {
     throw new Error(data.error || `Upload failed (${response.status}).`);
   }
-  if (!data.url) throw new Error('Upload service did not return a file URL.');
-  return data.url;
+  if (!data.url || !data.cleanupToken) throw new Error('Upload service did not return cleanup details.');
+  return { url: data.url, cleanupToken: data.cleanupToken };
 };
 
 export const uploadGeoJsonFile = async (
   geoJsonData: FeatureCollection,
   token: string,
   fileName: string,
-): Promise<string> => {
+): Promise<InboxUpload> => {
   return uploadToInbox(token, 'geojson', fileName, 'application/json', JSON.stringify(geoJsonData));
 };
 
@@ -504,8 +517,30 @@ export const uploadImgFile = async (
   token: string,
   fileName: string,
   contentType = 'image/jpeg',
-): Promise<string> => {
+): Promise<InboxUpload> => {
   const normalizedType = contentType.toLowerCase();
   const nameWithExtension = `${fileName.replace(/\.[^.]*$/, '')}.${imageExtension(normalizedType)}`;
   return uploadToInbox(token, 'image', nameWithExtension, normalizedType, decodeBase64(base64Data));
+};
+
+export const deleteUploadedFiles = async (token: string, receipts: string[]): Promise<void> => {
+  if (receipts.length === 0) return;
+  const response = await fetch(`${getWorkerUrl()}/cleanup`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify({ receipts }),
+  });
+
+  const responseText = await response.text();
+  let data: { error?: string };
+  try {
+    data = responseText ? JSON.parse(responseText) as { error?: string } : {};
+  } catch {
+    throw new Error(`Cleanup service returned an unreadable response (${response.status}).`);
+  }
+  if (!response.ok) throw new Error(data.error || `Temporary upload cleanup failed (${response.status}).`);
 };

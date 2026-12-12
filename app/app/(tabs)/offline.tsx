@@ -72,7 +72,7 @@ export default function OfflineMapsScreen() {
   const renderItem = ({ item }: { item: OfflineMap }) => (
     <List.Item
       title={item.title}
-      description={`${new Date(item.savedAt).toLocaleDateString()} - ${item.tileCount || 0} tiles ${formatSize(item.size)}`}
+      description={`${new Date(item.savedAt).toLocaleDateString()} - ${item.tileCount || 0} ${i18n.t('offline_cached_tiles')} ${formatSize(item.size)}`}
       left={props => <List.Icon {...props} icon="map-check" />}
       right={props => (
         <View style={{ flexDirection: 'row', alignItems: 'center' }}>

@@ -1,0 +1,273 @@
+import { booleanIntersects, buffer, bbox } from '@turf/turf';
+import type {
+  Feature,
+  FeatureCollection,
+  Geometry,
+  LineString,
+  Polygon,
+  MultiPolygon,
+  Position,
+} from 'geojson';
+
+const MAX_MERCATOR_LATITUDE = 85.0511287798066;
+const DEFAULT_TILE_URL_TEMPLATE = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+const DEFAULT_MAX_TILES = 10_000;
+const ABSOLUTE_CANDIDATE_LIMIT = 2_000_000;
+
+export interface OfflineTile {
+  /** Wrapped X coordinate used by the OSM URL. */
+  x: number;
+  /** Y coordinate in the Web Mercator tile matrix. */
+  y: number;
+  z: number;
+  url: string;
+}
+
+export interface OfflineTileCoverageOptions {
+  minZoom: number;
+  maxZoom: number;
+  /** Corridor width on each side of the route, in meters. Defaults to 500 m. */
+  corridorRadiusMeters?: number;
+  /** URL template must contain {z}, {x}, and {y}; {s} is optional. */
+  tileUrlTemplate?: string;
+  /** Hard upper bound that prevents unexpectedly large downloads. Defaults to 10,000. */
+  maxTiles?: number;
+}
+
+/**
+ * Select OSM tiles that intersect a buffered route corridor.
+ *
+ * Longitudes are split at the antimeridian before buffering, so a short route
+ * crossing ±180° does not generate candidates across almost the whole world.
+ * Tile X coordinates are wrapped when URLs are formed, while intersection
+ * checks use their unwrapped geographic positions.
+ */
+export function getCorridorTileUrls(
+  route: FeatureCollection,
+  options: OfflineTileCoverageOptions,
+): OfflineTile[] {
+  const {
+    minZoom,
+    maxZoom,
+    corridorRadiusMeters = 500,
+    tileUrlTemplate = DEFAULT_TILE_URL_TEMPLATE,
+    maxTiles = DEFAULT_MAX_TILES,
+  } = options;
+
+  validateOptions(options, corridorRadiusMeters, maxTiles, tileUrlTemplate);
+
+  const lineFeatures = splitRouteAtAntimeridian(route);
+  if (lineFeatures.length === 0) {
+    throw new Error('The route GeoJSON does not contain a usable LineString.');
+  }
+
+  const corridors: Feature<Polygon | MultiPolygon>[] = [];
+  for (const lineFeature of lineFeatures) {
+    const corridor = buffer(lineFeature, corridorRadiusMeters, { units: 'meters', steps: 8 });
+    if (corridor) corridors.push(corridor);
+  }
+  if (corridors.length === 0) {
+    throw new Error('Could not calculate a buffer around the route.');
+  }
+
+  const selected = new Map<string, OfflineTile>();
+  for (let zoom = minZoom; zoom <= maxZoom; zoom += 1) {
+    for (const corridor of corridors) {
+      const [west, south, east, north] = bbox(corridor, { recompute: true });
+      const tileRange = getTileRange(west, south, east, north, zoom);
+      const candidateLimit = Math.min(
+        ABSOLUTE_CANDIDATE_LIMIT,
+        Math.max(10_000, maxTiles * 100),
+      );
+      if (tileRange.candidateCount > candidateLimit) {
+        throw new RangeError(
+          `Route corridor candidate grid exceeds ${candidateLimit.toLocaleString()} tiles at zoom ${zoom}.`,
+        );
+      }
+
+      for (let x = tileRange.xMin; x <= tileRange.xMax; x += 1) {
+        for (let y = tileRange.yMin; y <= tileRange.yMax; y += 1) {
+          const tilePolygon = makeTilePolygon(x, y, zoom);
+          if (!booleanIntersects(corridor, tilePolygon)) continue;
+
+          const wrappedX = modulo(x, 2 ** zoom);
+          const url = tileUrlTemplate
+            .replace('{s}', 'a')
+            .replace('{z}', String(zoom))
+            .replace('{x}', String(wrappedX))
+            .replace('{y}', String(y));
+          const key = `${zoom}/${wrappedX}/${y}`;
+          selected.set(key, { x: wrappedX, y, z: zoom, url });
+
+          if (selected.size > maxTiles) {
+            throw new RangeError(
+              `Route corridor requires more than the ${maxTiles.toLocaleString()} tile limit.`,
+            );
+          }
+        }
+      }
+    }
+  }
+
+  return [...selected.values()].sort((left, right) =>
+    left.z - right.z || left.y - right.y || left.x - right.x,
+  );
+}
+
+function validateOptions(
+  options: OfflineTileCoverageOptions,
+  corridorRadiusMeters: number,
+  maxTiles: number,
+  tileUrlTemplate: string,
+): void {
+  if (!Number.isInteger(options.minZoom) || !Number.isInteger(options.maxZoom) ||
+      options.minZoom < 0 || options.maxZoom > 22 || options.minZoom > options.maxZoom) {
+    throw new RangeError('Zoom levels must be integers from 0 to 22, with minZoom <= maxZoom.');
+  }
+  if (!Number.isFinite(corridorRadiusMeters) || corridorRadiusMeters <= 0) {
+    throw new RangeError('corridorRadiusMeters must be a positive finite number.');
+  }
+  if (!Number.isSafeInteger(maxTiles) || maxTiles < 1) {
+    throw new RangeError('maxTiles must be a positive safe integer.');
+  }
+  if (!tileUrlTemplate.includes('{z}') ||
+      !tileUrlTemplate.includes('{x}') ||
+      !tileUrlTemplate.includes('{y}')) {
+    throw new Error('tileUrlTemplate must contain {z}, {x}, and {y}.');
+  }
+}
+
+function splitRouteAtAntimeridian(route: FeatureCollection): Feature<LineString>[] {
+  const output: Feature<LineString>[] = [];
+  const appendGeometry = (geometry: Geometry | null, properties: Record<string, unknown> | null): void => {
+    if (!geometry) return;
+    if (geometry.type === 'LineString') {
+      output.push(...splitLine(geometry.coordinates, properties));
+      return;
+    }
+    if (geometry.type === 'MultiLineString') {
+      for (const line of geometry.coordinates) output.push(...splitLine(line, properties));
+      return;
+    }
+    if (geometry.type === 'GeometryCollection') {
+      for (const child of geometry.geometries) appendGeometry(child, properties);
+    }
+  };
+
+  for (const feature of route.features) {
+    appendGeometry(feature.geometry, (feature.properties ?? {}) as Record<string, unknown>);
+  }
+  return output;
+}
+
+function splitLine(
+  coordinates: Position[],
+  properties: Record<string, unknown> | null,
+): Feature<LineString>[] {
+  const points = coordinates
+    .filter((position) => position.length >= 2 && Number.isFinite(position[0]) && Number.isFinite(position[1]))
+    .map((position) => [normalizeLongitude(position[0]), clampLatitude(position[1])] as Position);
+  if (points.length < 2) return [];
+
+  const lines: Position[][] = [];
+  let current: Position[] = [points[0]];
+
+  for (let index = 1; index < points.length; index += 1) {
+    const previous = current[current.length - 1];
+    const point = points[index];
+    const delta = point[0] - previous[0];
+
+    if (delta > 180 || delta < -180) {
+      const crossesEastward = delta < -180;
+      const adjustedLongitude = point[0] + (crossesEastward ? 360 : -360);
+      const boundaryLongitude = crossesEastward ? 180 : -180;
+      const fraction = (boundaryLongitude - previous[0]) / (adjustedLongitude - previous[0]);
+      const crossingLatitude = clampLatitude(previous[1] + (point[1] - previous[1]) * fraction);
+      current.push([boundaryLongitude, crossingLatitude]);
+      if (current.length >= 2) lines.push(current);
+      current = [
+        [crossesEastward ? -180 : 180, crossingLatitude],
+        point,
+      ];
+    } else {
+      current.push(point);
+    }
+  }
+  if (current.length >= 2) lines.push(current);
+
+  return lines.map((line) => ({
+    type: 'Feature',
+    properties: properties ?? {},
+    geometry: { type: 'LineString', coordinates: line },
+  }));
+}
+
+function getTileRange(west: number, south: number, east: number, north: number, zoom: number) {
+  const count = 2 ** zoom;
+  const xMin = longitudeToTile(west, zoom);
+  const xMax = longitudeToTile(east, zoom);
+  const yMin = latitudeToTile(north, zoom);
+  const yMax = latitudeToTile(south, zoom);
+  return {
+    xMin: Math.min(xMin, xMax),
+    xMax: Math.max(xMin, xMax),
+    yMin: Math.max(0, Math.min(count - 1, Math.min(yMin, yMax))),
+    yMax: Math.max(0, Math.min(count - 1, Math.max(yMin, yMax))),
+    candidateCount: (Math.abs(xMax - xMin) + 1) *
+      (Math.max(0, Math.min(count - 1, Math.max(yMin, yMax))) -
+        Math.max(0, Math.min(count - 1, Math.min(yMin, yMax))) + 1),
+  };
+}
+
+function makeTilePolygon(x: number, y: number, zoom: number): Feature<Polygon> {
+  const west = tileToLongitude(x, zoom);
+  const east = tileToLongitude(x + 1, zoom);
+  const north = tileToLatitude(y, zoom);
+  const south = tileToLatitude(y + 1, zoom);
+  return {
+    type: 'Feature',
+    properties: {},
+    geometry: {
+      type: 'Polygon',
+      coordinates: [[
+        [west, north],
+        [east, north],
+        [east, south],
+        [west, south],
+        [west, north],
+      ]],
+    },
+  };
+}
+
+function longitudeToTile(longitude: number, zoom: number): number {
+  return Math.floor(((longitude + 180) / 360) * (2 ** zoom));
+}
+
+function latitudeToTile(latitude: number, zoom: number): number {
+  const safeLatitude = clampLatitude(latitude) * Math.PI / 180;
+  const count = 2 ** zoom;
+  return Math.floor((1 - Math.asinh(Math.tan(safeLatitude)) / Math.PI) / 2 * count);
+}
+
+function tileToLongitude(x: number, zoom: number): number {
+  return (x / (2 ** zoom)) * 360 - 180;
+}
+
+function tileToLatitude(y: number, zoom: number): number {
+  const n = Math.PI - 2 * Math.PI * y / (2 ** zoom);
+  return Math.atan(Math.sinh(n)) * 180 / Math.PI;
+}
+
+function clampLatitude(latitude: number): number {
+  return Math.max(-MAX_MERCATOR_LATITUDE, Math.min(MAX_MERCATOR_LATITUDE, latitude));
+}
+
+function normalizeLongitude(longitude: number): number {
+  const wrapped = ((longitude + 180) % 360 + 360) % 360 - 180;
+  return wrapped === -180 && longitude > 0 ? 180 : wrapped;
+}
+
+function modulo(value: number, divisor: number): number {
+  return ((value % divisor) + divisor) % divisor;
+}

@@ -1,10 +1,6 @@
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+const MAX_CLEANUP_REQUEST_BYTES = 32 * 1024;
 const GITHUB_API_VERSION = "2022-11-28";
-const ALLOWED_ORIGINS = new Set([
-  "https://yougikou.github.io",
-  "http://localhost:8081",
-  "http://127.0.0.1:8081",
-]);
 
 const IMAGE_TYPES = new Map([
   ["image/jpeg", "jpg"],
@@ -13,7 +9,14 @@ const IMAGE_TYPES = new Map([
   ["image/gif", "gif"],
 ]);
 
-function corsHeaders(origin) {
+function configuredOrigins(env) {
+  return new Set((env.CORS_ALLOWED_ORIGINS || "")
+    .split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean));
+}
+
+function corsHeaders(origin, allowedOrigins) {
   const headers = new Headers({
     "Access-Control-Allow-Methods": "POST, OPTIONS",
     "Access-Control-Allow-Headers": "Authorization, Content-Type, Accept",
@@ -21,7 +24,7 @@ function corsHeaders(origin) {
     "Vary": "Origin",
   });
 
-  if (origin && ALLOWED_ORIGINS.has(origin)) {
+  if (origin && allowedOrigins.has(origin)) {
     headers.set("Access-Control-Allow-Origin", origin);
   }
 
@@ -32,6 +35,22 @@ function jsonResponse(body, status, headers) {
   const responseHeaders = new Headers(headers);
   responseHeaders.set("Content-Type", "application/json; charset=utf-8");
   return new Response(JSON.stringify(body), { status, headers: responseHeaders });
+}
+
+async function rateLimitUser(env, userId, headers) {
+  if (!env.UPLOAD_RATE_LIMITER || typeof env.UPLOAD_RATE_LIMITER.limit !== "function") {
+    return jsonResponse({ error: "Submission protection is not configured." }, 503, headers);
+  }
+
+  try {
+    const { success } = await env.UPLOAD_RATE_LIMITER.limit({ key: String(userId) });
+    if (success) return null;
+    const limitedHeaders = new Headers(headers);
+    limitedHeaders.set("Retry-After", "60");
+    return jsonResponse({ error: "Too many submission requests. Please try again in a minute." }, 429, limitedHeaders);
+  } catch {
+    return jsonResponse({ error: "Submission protection is temporarily unavailable." }, 503, headers);
+  }
 }
 
 function base64Url(bytes) {
@@ -172,6 +191,58 @@ async function verifyGithubUser(token) {
   return Number.isInteger(user.id) && user.id > 0 && typeof user.login === "string" ? user : null;
 }
 
+function decodeBase64Url(value) {
+  const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
+  const binary = atob(normalized + "=".repeat((4 - normalized.length % 4) % 4));
+  return Uint8Array.from(binary, (character) => character.charCodeAt(0));
+}
+
+async function receiptSigningKey(env) {
+  if (!env.GITHUB_APP_PRIVATE_KEY) throw new Error("GitHub App credentials are not configured on the Worker.");
+  return crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(env.GITHUB_APP_PRIVATE_KEY),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign", "verify"],
+  );
+}
+
+async function createCleanupReceipt(fileName, userId, env) {
+  const payload = base64Url(new TextEncoder().encode(JSON.stringify({
+    fileName,
+    userId,
+    expiresAt: Math.floor(Date.now() / 1000) + 24 * 60 * 60,
+  })));
+  const key = await receiptSigningKey(env);
+  const signature = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(payload));
+  return `${payload}.${base64Url(new Uint8Array(signature))}`;
+}
+
+async function verifyCleanupReceipt(receipt, env) {
+  if (typeof receipt !== "string" || receipt.length > 4096) return null;
+  const [payload, signature, extra] = receipt.split(".");
+  if (!payload || !signature || extra !== undefined) return null;
+
+  try {
+    const key = await receiptSigningKey(env);
+    const valid = await crypto.subtle.verify(
+      "HMAC",
+      key,
+      decodeBase64Url(signature),
+      new TextEncoder().encode(payload),
+    );
+    if (!valid) return null;
+    const data = JSON.parse(new TextDecoder().decode(decodeBase64Url(payload)));
+    if (!Number.isSafeInteger(data.userId) ||
+        !/^[A-Za-z0-9_-]{1,70}_[0-9a-f-]{36}\.(geojson|jpg|png|webp|gif)$/.test(data.fileName) ||
+        !Number.isSafeInteger(data.expiresAt)) return null;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
 function repositoryInfo(env) {
   const owner = env.GITHUB_REPO_OWNER;
   const repo = env.GITHUB_REPO_NAME;
@@ -179,7 +250,7 @@ function repositoryInfo(env) {
   return { owner, repo };
 }
 
-async function getOrCreateInboxRelease(token, env) {
+async function getInboxRelease(token, env) {
   const { owner, repo } = repositoryInfo(env);
   const apiRoot = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
   const headers = {
@@ -196,8 +267,21 @@ async function getOrCreateInboxRelease(token, env) {
     throw new Error(`Could not access the inbox Release (${response.status}).`);
   };
 
-  const existing = await getRelease();
+  return getRelease();
+}
+
+async function getOrCreateInboxRelease(token, env) {
+  const { owner, repo } = repositoryInfo(env);
+  const existing = await getInboxRelease(token, env);
   if (existing) return existing;
+
+  const apiRoot = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
+  const headers = {
+    Authorization: `Bearer ${token}`,
+    Accept: "application/vnd.github+json",
+    "X-GitHub-Api-Version": GITHUB_API_VERSION,
+    "User-Agent": "openroutes-pwa",
+  };
 
   const createResponse = await fetch(`${apiRoot}/releases`, {
     method: "POST",
@@ -214,16 +298,16 @@ async function getOrCreateInboxRelease(token, env) {
   if (createResponse.ok) return createResponse.json();
 
   // Another submission may have created the inbox Release concurrently.
-  const afterCreate = await getRelease();
+  const afterCreate = await getInboxRelease(token, env);
   if (afterCreate) return afterCreate;
 
   throw new Error(`Could not create the inbox Release (${createResponse.status}).`);
 }
 
-async function readLimitedBody(request) {
+async function readLimitedBody(request, maxBytes = MAX_UPLOAD_BYTES) {
   const contentLength = Number(request.headers.get("Content-Length"));
-  if (Number.isFinite(contentLength) && contentLength > MAX_UPLOAD_BYTES) {
-    throw new Error("File exceeds the 25 MB upload limit.");
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    throw new Error(`Request exceeds the ${maxBytes} byte limit.`);
   }
 
   if (!request.body) throw new Error("Upload body is empty.");
@@ -235,9 +319,9 @@ async function readLimitedBody(request) {
     const { done, value } = await reader.read();
     if (done) break;
     total += value.byteLength;
-    if (total > MAX_UPLOAD_BYTES) {
+    if (total > maxBytes) {
       await reader.cancel();
-      throw new Error("File exceeds the 25 MB upload limit.");
+      throw new Error(`Request exceeds the ${maxBytes} byte limit.`);
     }
     chunks.push(value);
   }
@@ -302,7 +386,7 @@ function uploadDetails(requestUrl, contentType) {
   return { kind, extension, fileName: `${safeBaseName(suppliedName)}_${crypto.randomUUID()}.${extension}` };
 }
 
-async function uploadToInboxRelease(bytes, contentType, fileName, token, env) {
+async function uploadToInboxRelease(bytes, contentType, fileName, token, env, userId) {
   const release = await getOrCreateInboxRelease(token, env);
   const uploadUrl = release.upload_url.replace(/\{.*$/, "");
   const target = new URL(uploadUrl);
@@ -329,15 +413,62 @@ async function uploadToInboxRelease(bytes, contentType, fileName, token, env) {
 
   const asset = await response.json();
   if (!asset.browser_download_url) throw new Error("GitHub did not return a download URL.");
-  return { url: asset.browser_download_url, name: asset.name };
+  return {
+    url: asset.browser_download_url,
+    name: asset.name,
+    cleanupToken: await createCleanupReceipt(asset.name, userId, env),
+  };
+}
+
+async function deleteInboxAssets(receipts, userId, env) {
+  const records = [];
+  for (const receipt of receipts) {
+    const record = await verifyCleanupReceipt(receipt, env);
+    if (!record || record.userId !== userId) {
+      return { error: "An upload cleanup receipt is invalid or belongs to another user.", status: 403 };
+    }
+    if (record.expiresAt < Math.floor(Date.now() / 1000)) {
+      return { error: "An upload cleanup receipt has expired.", status: 410 };
+    }
+    records.push(record);
+  }
+
+  const installationToken = await createInstallationToken(env);
+  const release = await getInboxRelease(installationToken, env);
+  if (!release) return { deleted: 0 };
+
+  const { owner, repo } = repositoryInfo(env);
+  const apiRoot = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
+  const headers = {
+    Authorization: `Bearer ${installationToken}`,
+    Accept: "application/vnd.github+json",
+    "X-GitHub-Api-Version": GITHUB_API_VERSION,
+    "User-Agent": "openroutes-pwa",
+  };
+  let deleted = 0;
+
+  for (const record of records) {
+    const asset = release.assets.find((item) => item.name === record.fileName);
+    if (!asset) continue;
+    const response = await fetch(`${apiRoot}/releases/assets/${asset.id}`, {
+      method: "DELETE",
+      headers,
+    });
+    if (response.status === 404) continue;
+    if (!response.ok) throw new Error(`GitHub could not clean up an upload (${response.status}).`);
+    deleted += 1;
+  }
+
+  return { deleted };
 }
 
 export default {
   async fetch(request, env) {
     const origin = request.headers.get("Origin");
-    const headers = corsHeaders(origin);
+    const allowedOrigins = configuredOrigins(env);
+    const headers = corsHeaders(origin, allowedOrigins);
 
-    if (origin && !ALLOWED_ORIGINS.has(origin)) {
+    if (origin && !allowedOrigins.has(origin)) {
       return jsonResponse({ error: "Origin is not allowed." }, 403, headers);
     }
 
@@ -380,6 +511,8 @@ export default {
 
         const user = await verifyGithubUser(tokenMatch[1]);
         if (!user) return jsonResponse({ error: "GitHub login has expired. Please sign in again." }, 401, headers);
+        const rateLimitResponse = await rateLimitUser(env, user.id, headers);
+        if (rateLimitResponse) return rateLimitResponse;
 
         const contentType = (request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
         const details = uploadDetails(request.url, contentType);
@@ -400,12 +533,45 @@ export default {
         }
 
         const installationToken = await createInstallationToken(env);
-        const asset = await uploadToInboxRelease(bytes, contentType, details.fileName, installationToken, env);
+        const asset = await uploadToInboxRelease(bytes, contentType, details.fileName, installationToken, env, user.id);
         return jsonResponse(asset, 201, headers);
       } catch (error) {
         const message = error instanceof Error ? error.message : "Upload failed.";
-        const status = message.includes("25 MB") ? 413 :
+        const status = message.includes("limit") ? 413 :
           message.includes("accepted") || message.includes("must use") ? 415 : 502;
+        return jsonResponse({ error: message }, status, headers);
+      }
+    }
+
+    if (url.pathname === "/cleanup" && request.method === "POST") {
+      try {
+        const authorization = request.headers.get("Authorization") || "";
+        const tokenMatch = authorization.match(/^Bearer\s+(.+)$/i);
+        if (!tokenMatch) return jsonResponse({ error: "GitHub login is required." }, 401, headers);
+
+        const user = await verifyGithubUser(tokenMatch[1]);
+        if (!user) return jsonResponse({ error: "GitHub login has expired. Please sign in again." }, 401, headers);
+        const rateLimitResponse = await rateLimitUser(env, user.id, headers);
+        if (rateLimitResponse) return rateLimitResponse;
+
+        const body = await readLimitedBody(request, MAX_CLEANUP_REQUEST_BYTES);
+        let data;
+        try {
+          data = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
+        } catch {
+          return jsonResponse({ error: "A valid cleanup request is required." }, 400, headers);
+        }
+        if (!Array.isArray(data?.receipts) || data.receipts.length < 1 || data.receipts.length > 10 ||
+            data.receipts.some((receipt) => typeof receipt !== "string")) {
+          return jsonResponse({ error: "Between one and ten upload cleanup receipts are required." }, 400, headers);
+        }
+
+        const result = await deleteInboxAssets(data.receipts, user.id, env);
+        if (result.error) return jsonResponse({ error: result.error }, result.status, headers);
+        return jsonResponse({ deleted: result.deleted }, 200, headers);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Upload cleanup failed.";
+        const status = message.includes("limit") ? 413 : 502;
         return jsonResponse({ error: message }, status, headers);
       }
     }
@@ -418,6 +584,8 @@ export default {
 
         const user = await verifyGithubUser(tokenMatch[1]);
         if (!user) return jsonResponse({ error: "GitHub login has expired. Please sign in again." }, 401, headers);
+        const rateLimitResponse = await rateLimitUser(env, user.id, headers);
+        if (rateLimitResponse) return rateLimitResponse;
 
         let data;
         try {

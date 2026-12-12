@@ -5,13 +5,14 @@ import { StyleSheet, View, ScrollView, Alert, Platform, Pressable, useWindowDime
 import { Image } from 'expo-image';
 import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from "expo-image-picker";
+import * as ImageManipulator from 'expo-image-manipulator';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { Appbar, Text, TextInput, Chip, Menu, SegmentedButtons, Button, Surface, Snackbar, ActivityIndicator, Portal, Dialog, FAB, HelperText, IconButton, useTheme, Divider } from 'react-native-paper';
 import toGeoJSON from '@mapbox/togeojson';
 import tokml from 'geojson-to-kml';
 import type { FeatureCollection } from 'geojson';
 import i18n from '../i18n/i18n';
-import { createIssue, addRouteIssueLabels, uploadImgFile, uploadGeoJsonFile } from "../apis/GitHubAPI";
+import { createIssue, addRouteIssueLabels, deleteUploadedFiles, uploadImgFile, uploadGeoJsonFile } from "../apis/GitHubAPI";
 import { readData } from "../apis/StorageAPI";
 import { extractRecordDate, extractGpxMetadataDate, calculateDistance, calculateDuration, estimateDurationFromDistance, validateAndFixGeoJson, getStartEndPoint } from "../apis/GeoDataAPI";
 import Redirector from "../Redirector";
@@ -282,13 +283,27 @@ export default function ShareScreen() {
       );
     } else {
       const result = await ImagePicker.launchImageLibraryAsync({
-        base64: true,
+        base64: false,
       });
       if (!result.canceled && result.assets && result.assets.length > 0) {
         const asset = result.assets[0];
-        updateRouteData('imgUri', asset.uri);
-        updateRouteData('imgBase64', asset.base64);
-        updateRouteData('imgMimeType', asset.mimeType ?? 'image/jpeg');
+        const maxDimension = 1600;
+        const resize: ImageManipulator.Action[] = Math.max(asset.width, asset.height) > maxDimension
+          ? [{ resize: asset.width >= asset.height ? { width: maxDimension } : { height: maxDimension } }]
+          : [];
+        const processedImage = await ImageManipulator.manipulateAsync(
+          asset.uri,
+          resize,
+          {
+            compress: 0.82,
+            format: ImageManipulator.SaveFormat.JPEG,
+            base64: true,
+          },
+        );
+        if (!processedImage.base64) throw new Error('Could not prepare the selected image for upload.');
+        updateRouteData('imgUri', processedImage.uri);
+        updateRouteData('imgBase64', processedImage.base64);
+        updateRouteData('imgMimeType', 'image/jpeg');
       }
     }
   };
@@ -323,6 +338,8 @@ export default function ShareScreen() {
     setSubmitDialogVisible(false);
     setIsProcessing(true);
     let submitted = false;
+    let issueCreationStarted = false;
+    const cleanupReceipts: string[] = [];
     try {
       if (routeData.geojsonData === null ||
         routeData.date === null ||
@@ -344,19 +361,20 @@ export default function ShareScreen() {
 
       let imgURL = null;
       if (routeData.imgBase64) {
-        const imageExtension = routeData.imgMimeType?.split('/')[1] === 'jpeg'
-          ? 'jpg'
-          : routeData.imgMimeType?.split('/')[1] || 'jpg';
-        imgURL = await uploadImgFile(
+        const imageAsset = await uploadImgFile(
           routeData.imgBase64,
           githubToken,
-          `cover_${timestamp}.${imageExtension}`,
+          `cover_${timestamp}.jpg`,
           routeData.imgMimeType ?? 'image/jpeg',
         );
+        imgURL = imageAsset.url;
+        cleanupReceipts.push(imageAsset.cleanupToken);
       }
 
       const jsonFileName = `${sanitizedName}_${timestamp}.geojson`;
-      const jsonURL = await uploadGeoJsonFile(routeData.geojsonData, githubToken, jsonFileName);
+      const geoJsonAsset = await uploadGeoJsonFile(routeData.geojsonData, githubToken, jsonFileName);
+      const jsonURL = geoJsonAsset.url;
+      cleanupReceipts.push(geoJsonAsset.cleanupToken);
 
       setRouteData((prevRouteData) => ({
         ...prevRouteData,
@@ -364,6 +382,7 @@ export default function ShareScreen() {
         geojson: jsonURL,
       }));
 
+      issueCreationStarted = true;
       const createdIssue = await createIssue({
         ...routeData,
         coverimg: imgURL,
@@ -371,13 +390,13 @@ export default function ShareScreen() {
         start_point: routeData.start_point,
         end_point: routeData.end_point
       }, githubToken);
+      submitted = true;
 
       const issueNumber = (createdIssue as { number?: number } | null)?.number;
       if (!Number.isSafeInteger(issueNumber)) {
         throw new Error("GitHub created the issue but did not return its issue number.");
       }
 
-      submitted = true;
       try {
         await addRouteIssueLabels(issueNumber as number, routeData.type, routeData.difficulty, githubToken);
       } catch (error) {
@@ -389,6 +408,15 @@ export default function ShareScreen() {
       onToggleSnackBar(i18n.t('share_submit_confirmed'));
     } catch (error) {
       console.error("Error:", error);
+      const cleanupIsSafe = !issueCreationStarted ||
+        (error instanceof Error && (error as Error & { cleanupUploadedAssets?: boolean }).cleanupUploadedAssets === true);
+      if (!submitted && cleanupIsSafe && githubToken && cleanupReceipts.length > 0) {
+        try {
+          await deleteUploadedFiles(githubToken, cleanupReceipts);
+        } catch (cleanupError) {
+          console.warn('Could not clean up temporary uploads after submission failed:', cleanupError);
+        }
+      }
       onToggleSnackBar(`${i18n.t('share_upload_failed')} ${error instanceof Error ? error.message : ''}`.trim());
     } finally {
       setIsProcessing(false);

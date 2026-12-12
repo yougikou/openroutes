@@ -1,0 +1,72 @@
+name: Clean Up Orphaned Inbox Uploads
+
+on:
+  schedule:
+    - cron: '0 19 * * *' # Daily at 4:00 JST
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: read
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Remove unreferenced old inbox assets
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const releaseResponse = await github.rest.repos.getReleaseByTag({
+              owner,
+              repo,
+              tag: 'inbox',
+            }).catch((error) => {
+              if (error.status === 404) return null;
+              throw error;
+            });
+
+            if (!releaseResponse) {
+              core.info('No inbox Release exists.');
+              return;
+            }
+
+            const assets = await github.paginate(github.rest.repos.listReleaseAssets, {
+              owner,
+              repo,
+              release_id: releaseResponse.data.id,
+              per_page: 100,
+            });
+            const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
+            const candidates = assets.filter((asset) => Date.parse(asset.created_at) < cutoff);
+            if (candidates.length === 0) {
+              core.info('No inbox assets are older than seven days.');
+              return;
+            }
+
+            const issues = await github.paginate(github.rest.issues.listForRepo, {
+              owner,
+              repo,
+              state: 'all',
+              per_page: 100,
+            });
+            const issueBodies = issues.map((issue) => issue.body || '');
+            let deleted = 0;
+            let retained = 0;
+
+            for (const asset of candidates) {
+              if (issueBodies.some((body) => body.includes(asset.browser_download_url))) {
+                retained++;
+                continue;
+              }
+
+              await github.rest.repos.deleteReleaseAsset({
+                owner,
+                repo,
+                asset_id: asset.id,
+              });
+              deleted++;
+            }
+
+            core.info(`Deleted ${deleted} unreferenced inbox assets; retained ${retained} assets referenced by issues.`);

@@ -4,6 +4,7 @@ import { ActivityIndicator, FAB, Text, useTheme, Button } from 'react-native-pap
 import { useRouter } from 'expo-router';
 import * as Location from 'expo-location';
 import { convertBlobUrlToRawUrl } from '../../utils/url';
+import { getOfflineRouteGeoJson } from '../../utils/offlineMapUtils';
 import { trackRouteOpen } from '../../utils/analytics';
 
 // Only import Leaflet modules on Web to avoid Metro bundler issues on Native
@@ -238,27 +239,40 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
 
   // Fetch GeoJSON
   useEffect(() => {
+    let cancelled = false;
     const fetchData = async () => {
+      setLoading(true);
+      setError(null);
+      setGeoJsonData(null);
       if (!url) {
         setError('No GeoJSON URL provided');
         setLoading(false);
         return;
       }
       try {
+        if (source === 'offline' && routeId) {
+          const localData = await getOfflineRouteGeoJson(Number(routeId));
+          if (localData) {
+            if (!cancelled) setGeoJsonData(localData);
+            return;
+          }
+        }
+
         const rawUrl = convertBlobUrlToRawUrl(url);
         const response = await fetch(rawUrl);
         if (!response.ok) throw new Error('Failed to fetch GeoJSON');
         const data = await response.json();
-        setGeoJsonData(data);
+        if (!cancelled) setGeoJsonData(data);
       } catch (err) {
         console.error(err);
-        setError('Failed to load route data');
+        if (!cancelled) setError('Failed to load route data');
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
-    fetchData();
-  }, [url]);
+    void fetchData();
+    return () => { cancelled = true; };
+  }, [url, routeId, source]);
 
   // Track User Location (Background/Auto)
   useEffect(() => {
@@ -464,7 +478,7 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
           >
             <TileLayer
               attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-              url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+              url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
               crossOrigin="anonymous"
             />
 

@@ -13,7 +13,7 @@ import PageHeading from '../PageHeading';
 import { layout } from '../designTokens';
 import Constants from 'expo-constants';
 
-const GITHUB_CLIENT_ID = 'cd019fec05aa5b74ad81';
+const GITHUB_CLIENT_ID = process.env.EXPO_PUBLIC_GITHUB_CLIENT_ID?.trim();
 const APP_VERSION = Constants.expoConfig?.version ?? '0.0.0';
 
 const compareVersions = (left: string, right: string): number | null => {
@@ -107,6 +107,10 @@ const SettingScreen = (): React.ReactElement => {
   };
 
   const handleConnect = () => {
+    if (!GITHUB_CLIENT_ID || !process.env.EXPO_PUBLIC_GITHUB_AUTH_WORKER_URL?.trim()) {
+      setErrorMsg('GitHub authentication is not configured. Set EXPO_PUBLIC_GITHUB_CLIENT_ID and EXPO_PUBLIC_GITHUB_AUTH_WORKER_URL.');
+      return;
+    }
     // Self-contained Auth Flow:
     // Open GitHub Authorize URL. We omit redirect_uri to let GitHub use the default registered callback,
     // which should be this Settings page (as per user instructions).

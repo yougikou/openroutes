@@ -12,5 +12,7 @@ declare namespace NodeJS {
   interface ProcessEnv {
     EXPO_PUBLIC_GITHUB_OWNER?: string;
     EXPO_PUBLIC_GITHUB_REPO?: string;
+    EXPO_PUBLIC_GITHUB_CLIENT_ID?: string;
+    EXPO_PUBLIC_GITHUB_AUTH_WORKER_URL?: string;
   }
 }

@@ -9,6 +9,15 @@ keep_vars = true
 GITHUB_CLIENT_ID = "cd019fec05aa5b74ad81"
 GITHUB_REPO_OWNER = "yougikou"
 GITHUB_REPO_NAME = "openroutes"
+CORS_ALLOWED_ORIGINS = "https://yougikou.github.io,http://localhost:8081,http://127.0.0.1:8081"
 # 注意：CLIENT_SECRET 不放在这里，通过 Cloudflare 加密环境变量注入
 # GITHUB_APP_ID and GITHUB_APP_INSTALLATION_ID are configured in the Worker dashboard.
 # GITHUB_APP_PRIVATE_KEY must remain a Worker secret.
+
+[[ratelimits]]
+name = "UPLOAD_RATE_LIMITER"
+namespace_id = "2026121301"
+
+  [ratelimits.simple]
+  limit = 20
+  period = 60

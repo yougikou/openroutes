@@ -35,7 +35,7 @@ Browse hiking and cycling routes shared by the community on the home page.
 Click the **Share** tab at the bottom to upload your record.
 - **Upload File**: Select your `.gpx` or `.kml` file.
 - **Auto Parse**: System automatically calculates distance, climb, and duration.
-- **Add Photos**: Upload photos of the scenery (currently supports Imgur).
+- **Add Photos**: Upload photos of the scenery; images are resized, compressed, and stripped of EXIF metadata before submission.
 - **Publish**: Click submit, and your route will be automatically generated as a GitHub Issue!
 
 ---
@@ -45,8 +45,8 @@ Click the **Share** tab at the bottom to upload your record.
 OpenRoutes uses a unique **Git-as-Backend** architecture:
 
 1.  **Route Metadata**: Title, description, difficulty, etc., are stored in the body of a **GitHub Issue** (YAML format).
-2.  **Route Files (GeoJSON)**: Converted route data is stored in **GitHub Releases** (Tag: `inbox`) for persistent storage.
-3.  **Images**: Currently hosted on **Imgur API** (Future plan to migrate to GitHub storage).
+2.  **Route Files (GeoJSON)**: Files are temporarily uploaded to **GitHub Releases** (`inbox`), then archived to the `assets` branch by an Action.
+3.  **Images**: Images follow the same GitHub staging and archive flow into `assets/images`; Imgur is not used.
 
 ---
 
@@ -66,13 +66,17 @@ npm install
 ### Configuration
 
 #### Local Development (`.env`)
-Create a `.env` file in the project root and configure the data source repository:
+Copy `.env.example` to `.env` and configure the data source and authentication gateway:
 
 ```ini
 # The GitHub username of the data source repository owner (e.g. yougikou)
 EXPO_PUBLIC_GITHUB_OWNER=your_github_username
 # The name of the data source repository (e.g. openroutes-data)
 EXPO_PUBLIC_GITHUB_REPO=your_repo_name
+# Public Client ID of your GitHub OAuth app
+EXPO_PUBLIC_GITHUB_CLIENT_ID=your_github_oauth_client_id
+# Root URL of the matching Cloudflare Worker (no endpoint path)
+EXPO_PUBLIC_GITHUB_AUTH_WORKER_URL=https://your-worker.your-account.workers.dev
 ```
 
 #### GitHub Actions Secrets (For CI/CD)
@@ -80,7 +84,11 @@ If using GitHub Actions for automated builds, you need to add Secrets in the rep
 
 - `EXPO_PUBLIC_GITHUB_OWNER`: GitHub username for the data source.
 - `EXPO_PUBLIC_GITHUB_REPO`: Repository name for the data source.
+- `EXPO_PUBLIC_GITHUB_CLIENT_ID`: Public Client ID of your GitHub OAuth app.
+- `EXPO_PUBLIC_GITHUB_AUTH_WORKER_URL`: Root URL of your Cloudflare Worker.
 - `ACCESS_TOKEN`: (Optional) If the data source is in a private repository or a different repository, a PAT with read/write permissions is required.
+
+Set `EXPO_PUBLIC_GITHUB_CLIENT_ID` and `EXPO_PUBLIC_GITHUB_AUTH_WORKER_URL` as GitHub Actions Variables (or Secrets) as well. For self-hosting, configure the Worker OAuth Client ID, data repository, and `CORS_ALLOWED_ORIGINS` in `worker/wrangler.toml`.
 
 ### Run Project
 ```bash
@@ -107,10 +115,12 @@ We are committed to building the purest outdoor community. Here is our developme
 - [x] **Multilingual Support**: Switch between English, Japanese, and Chinese.
 - [x] **Smart Filtering**: Filter routes by type, difficulty, distance, and duration.
 
-### 🚧 Phase 2: Experience Upgrade (In Progress)
-- [ ] **Image Storage Migration**: Remove Imgur dependency, store images directly in GitHub Issue attachments or Releases to achieve 100% data decentralization.
-- [ ] **Offline Map Optimization**: Improve PWA cache strategy to support offline viewing of loaded map areas.
-- [ ] **Dark Mode**: UI theme adapted for night use.
+### ✅ Phase 2: Decentralized Submissions & Experience Upgrade (Completed)
+- [x] **GitHub Image Storage**: Images are resized, compressed, stripped of EXIF metadata, and archived to the `assets` branch without Imgur.
+- [x] **Open Contributions**: Any GitHub user can submit through the Worker; per-user rate limits and cleanup for definite pre-publication failures are in place.
+- [x] **Self-hosting Configuration**: OAuth Client ID, Worker URL, and allowed CORS origins are deployment-configurable.
+- [x] **Offline Route Caching and Dark Mode**: Route GeoJSON is saved locally and route tile references are cleaned up; the standard OSM source caches normal browsing only and is not prefetched.
+- [x] **Daily Full Route Index Rebuild**: The index is not updated immediately; new and closed routes appear in the next daily run.
 
 ### 🔮 Phase 3: Ecosystem Expansion (Future)
 - [ ] **Multi-repo Support**: Allow users to switch data sources in settings (e.g., "View my private repo" vs "View community picks").

@@ -35,7 +35,7 @@ OpenRoutes は、React Native (Expo) で構築された **サーバーレス (Se
 画面下部の **Share** (共有) タブをタップして、記録をアップロードします。
 - **ファイルのアップロード**：`.gpx` または `.kml` ファイルを選択します。
 - **自動解析**：システムが距離、上昇量、所要時間を自動的に計算します。
-- **写真の追加**：途中の風景写真をアップロードします（現在は Imgur 画像ホスティングに対応）。
+- **写真の追加**：写真を投稿できます。送信前に画像を縮小・圧縮し、EXIF メタデータを削除します。
 - **公開**：送信ボタンをタップすると、あなたのルートが自動的に GitHub Issue として生成されます！
 
 ---
@@ -45,8 +45,8 @@ OpenRoutes は、React Native (Expo) で構築された **サーバーレス (Se
 OpenRoutes は独自の **Git-as-Backend** アーキテクチャを採用しています：
 
 1.  **ルートメタデータ (Metadata)**：タイトル、説明、難易度などの情報は、**GitHub Issue** の本文に (YAML 形式で) 保存されます。
-2.  **ルートファイル (GeoJSON)**：変換されたルートデータは、**GitHub Releases** (タグ: `inbox`) に保存され、永続化されます。
-3.  **画像 (Images)**：現在は **Imgur API** でホストされています (将来的には GitHub ストレージへの移行を計画中)。
+2.  **ルートファイル (GeoJSON)**：投稿時は **GitHub Releases** (`inbox`) に一時保存し、Action が `assets` ブランチへ移します。
+3.  **画像 (Images)**：画像も同じ GitHub の一時保存・アーカイブ処理を使い、最終的に `assets/images` に保存します。Imgur は使用しません。
 
 ---
 
@@ -66,13 +66,17 @@ npm install
 ### 環境設定
 
 #### ローカル開発 (`.env`)
-プロジェクトルートに `.env` ファイルを作成し、データソースリポジトリを設定します：
+`.env.example` を `.env` にコピーし、データソースと認証ゲートウェイを設定します：
 
 ```ini
 # データソースとなる GitHub リポジトリの所有者 (例: yougikou)
 EXPO_PUBLIC_GITHUB_OWNER=your_github_username
 # データソースとなる GitHub リポジトリ名 (例: openroutes-data)
 EXPO_PUBLIC_GITHUB_REPO=your_repo_name
+# GitHub OAuth アプリの公開 Client ID
+EXPO_PUBLIC_GITHUB_CLIENT_ID=your_github_oauth_client_id
+# 対応する Cloudflare Worker のルート URL（パスは付けない）
+EXPO_PUBLIC_GITHUB_AUTH_WORKER_URL=https://your-worker.your-account.workers.dev
 ```
 
 #### GitHub Actions Secrets (CI/CD 用)
@@ -80,7 +84,11 @@ GitHub Actions で自動ビルドを行う場合、リポジトリ設定で Secr
 
 - `EXPO_PUBLIC_GITHUB_OWNER`: データソースのユーザー名
 - `EXPO_PUBLIC_GITHUB_REPO`: データソースのリポジトリ名
+- `EXPO_PUBLIC_GITHUB_CLIENT_ID`: GitHub OAuth アプリの公開 Client ID
+- `EXPO_PUBLIC_GITHUB_AUTH_WORKER_URL`: Cloudflare Worker のルート URL
 - `ACCESS_TOKEN`: (オプション) データソースがプライベートリポジトリや別リポジトリにある場合、読み書き権限を持つ PAT が必要です。
+
+`EXPO_PUBLIC_GITHUB_CLIENT_ID` と `EXPO_PUBLIC_GITHUB_AUTH_WORKER_URL` も GitHub Actions Variables（または Secrets）に設定してください。セルフホスト時は `worker/wrangler.toml` で Worker の OAuth Client ID、データリポジトリ、`CORS_ALLOWED_ORIGINS` を設定します。
 
 ### プロジェクトの実行
 ```bash
@@ -107,10 +115,12 @@ npm run android
 - [x] **多言語対応**：日本語、英語、中国語の切り替えに対応。
 - [x] **スマートフィルタリング**：種類、難易度、距離、時間でルートを絞り込み。
 
-### 🚧 第2フェーズ：体験の向上 (進行中)
-- [ ] **画像ストレージの移行**：Imgur への依存を排除し、画像を直接 GitHub Issue の添付ファイルや Releases に保存することで、100% のデータ分散化を実現。
-- [ ] **オフラインマップの最適化**：PWA キャッシュ戦略を改善し、読み込み済みの地図エリアをオフラインで閲覧可能に。
-- [ ] **ダークモード**：夜間の使用に適した UI テーマへの対応。
+### ✅ 第2フェーズ：分散投稿と体験の向上 (完了)
+- [x] **GitHub 画像ストレージ**：画像を縮小・圧縮し、EXIF を削除して `assets` ブランチへ保存。Imgur は使用しません。
+- [x] **オープン投稿**：GitHub ユーザーが Worker 経由で投稿できます。ユーザーごとの頻度制限と、公開前に確実に失敗した投稿の一時ファイル削除に対応。
+- [x] **セルフホスト設定**：OAuth Client ID、Worker URL、CORS 許可元をデプロイごとに設定可能。
+- [x] **オフラインルートの保存とダークモード**：ルートの GeoJSON を保存し、沿線タイルの参照を整理します。標準 OSM 地図は通常の閲覧時のみキャッシュし、事前取得は行いません。
+- [x] **ルート索引を毎日全件再生成**：即時更新は行わず、新規・クローズ済みルートは次回の日次実行後に反映されます。
 
 ### 🔮 第3フェーズ：エコシステムの拡張 (将来)
 - [ ] **マルチリポジトリ対応**：ユーザーが設定でデータソースを切り替えられるようにします（例：「自分のプライベートリポジトリを見る」vs「コミュニティの厳選を見る」）。

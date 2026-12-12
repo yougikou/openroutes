@@ -1,71 +1,89 @@
 const CACHE_NAME = 'osm-tiles';
+const DEFAULT_CACHE_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const OSM_TILE_HOSTS = [
+  'tile.openstreetmap.org',
+  'a.tile.openstreetmap.org',
+  'b.tile.openstreetmap.org',
+  'c.tile.openstreetmap.org',
+];
+
+const isTileHost = hostname => OSM_TILE_HOSTS.includes(hostname);
+
+const hasImageResponse = response => {
+  if (!response || response.status !== 200 || !['cors', 'basic', 'default'].includes(response.type)) {
+    return false;
+  }
+  const contentType = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+  return !!contentType && contentType.startsWith('image/') && contentType !== 'image/svg+xml';
+};
+
+const getCacheExpiry = response => {
+  const cacheControl = response.headers.get('cache-control') || '';
+  if (/\bno-store\b/i.test(cacheControl)) return 0;
+  if (/\bno-cache\b/i.test(cacheControl)) return 0;
+
+  const maxAge = cacheControl.match(/(?:^|,)\s*(?:s-maxage|max-age)=(\d+)/i);
+  const responseDate = Date.parse(response.headers.get('date') || '');
+  const cacheBase = Number.isFinite(responseDate) ? responseDate : Date.now();
+  const ageSeconds = Number(response.headers.get('age') || 0);
+  if (maxAge) {
+    return cacheBase + Math.max(0, Number(maxAge[1]) - ageSeconds) * 1000;
+  }
+
+  const expires = Date.parse(response.headers.get('expires') || '');
+  if (Number.isFinite(expires)) return expires;
+  return cacheBase + Math.max(0, DEFAULT_CACHE_AGE_MS - ageSeconds * 1000);
+};
+
+const cachedTile = async (cache, canonicalUrl) => {
+  const canonical = new URL(canonicalUrl);
+  for (const hostname of OSM_TILE_HOSTS) {
+    const candidate = new URL(canonical);
+    candidate.hostname = hostname;
+    const key = candidate.toString();
+    const response = await cache.match(key, { ignoreSearch: true });
+    if (!response) continue;
+    if (hasImageResponse(response) && getCacheExpiry(response) > Date.now()) return response;
+    await cache.delete(key, { ignoreSearch: true });
+  }
+  return null;
+};
 
 self.addEventListener('fetch', event => {
-  // Only intercept GET requests for tile domains
-  if (event.request.method === 'GET' && event.request.url.includes('tile.openstreetmap.org')) {
+  if (event.request.method !== 'GET') return;
 
-    const fetchFromNetwork = () => {
-        return fetch(event.request).then(networkResponse => {
-          // Check if we received a valid response
-          if (!networkResponse || networkResponse.status !== 200 || networkResponse.type !== 'cors' && networkResponse.type !== 'basic') {
-            return networkResponse;
-          }
+  const requestedUrl = new URL(event.request.url);
+  if (!isTileHost(requestedUrl.hostname)) return;
 
-          // Clone the response
-          const responseToCache = networkResponse.clone();
+  // The standard OSM tile endpoint is the supported hostname. Rewrite old app
+  // bundles that still ask for a/b/c subdomains and reuse their existing cache.
+  const canonicalUrl = new URL(requestedUrl);
+  canonicalUrl.hostname = 'tile.openstreetmap.org';
+  const canonicalRequest = new Request(canonicalUrl.toString(), event.request);
 
-          const cacheUpdate = caches.open(CACHE_NAME)
-            .then(cache => {
-              return cache.put(event.request, responseToCache);
-            })
-            .catch(err => {
-               console.warn('Failed to cache tile:', err);
-            });
+  event.respondWith((async () => {
+    const cache = await caches.open(CACHE_NAME);
+    const existing = await cachedTile(cache, canonicalUrl.toString());
+    if (existing) return existing;
 
-          if (event.waitUntil) {
-            event.waitUntil(cacheUpdate);
-          }
+    try {
+      const networkResponse = await fetch(canonicalRequest);
+      if (!hasImageResponse(networkResponse)) return networkResponse;
 
-          return networkResponse;
-        }).catch(() => {
-          // Return transparent placeholder SVG on failure
-          return new Response(
-            '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"></svg>',
-            { headers: { 'Content-Type': 'image/svg+xml' } }
-          );
-        });
-    };
-
-    event.respondWith(
-      (async () => {
-        // If the request explicitly asks to reload (e.g. during save), bypass cache lookup
-        if (event.request.cache === 'reload' || event.request.cache === 'no-cache') {
-          return fetchFromNetwork();
-        }
-
-        const cachedResponse = await caches.match(event.request, {
-          ignoreSearch: true // Ignore URL params
-        });
-
-        if (cachedResponse) {
-          return cachedResponse; // Cache hit
-        }
-
-        // Try fallback to 'a' subdomain if current request is different
-        // Offline maps are saved with 'a' subdomain to ensure consistency
-        const urlObj = new URL(event.request.url);
-        if (urlObj.hostname !== 'a.tile.openstreetmap.org') {
-             const fallbackUrl = event.request.url.replace(urlObj.hostname, 'a.tile.openstreetmap.org');
-             return caches.match(fallbackUrl, { ignoreSearch: true }).then(fallbackResponse => {
-                 if (fallbackResponse) {
-                     return fallbackResponse;
-                 }
-                 return fetchFromNetwork();
-             });
-        }
-
-        return fetchFromNetwork();
-      })()
-    );
-  }
+      const expiresAt = getCacheExpiry(networkResponse);
+      if (expiresAt > Date.now()) {
+        const cacheUpdate = cache.put(canonicalRequest, networkResponse.clone())
+          .catch(error => console.warn('Failed to cache OSM tile:', error));
+        event.waitUntil(cacheUpdate);
+      }
+      return networkResponse;
+    } catch {
+      // A transparent placeholder keeps Leaflet's tile error UI quiet. It is
+      // deliberately not written to Cache Storage or counted as a saved tile.
+      return new Response(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"></svg>',
+        { headers: { 'Content-Type': 'image/svg+xml' } },
+      );
+    }
+  })());
 });
