@@ -1,6 +1,7 @@
 {
   "short_name": "OpenRoutes",
-  "name": "OpenRoutes",
+  "name": "OpenRoutes｜登山・ハイキングルート共有",
+  "description": "登山・ハイキング・サイクリングのルートをGPSログと山行記録から探して共有できます。",
   "icons": [
     {
       "src": "/openroutes/icon-192.png",
@@ -13,10 +14,10 @@
       "type": "image/png"
     }
   ],
-  "start_url": "/openroutes/",
+  "start_url": "/openroutes/app/",
   "display": "standalone",
   "theme_color": "#00BA63",
   "background_color": "#FFFFFF",
-  "scope": "/openroutes/",
+  "scope": "/openroutes/app/",
   "orientation": "portrait"
 }
