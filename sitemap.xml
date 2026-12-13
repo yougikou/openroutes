@@ -4,6 +4,12 @@
     <loc>https://yougikou.github.io/openroutes/</loc>
   </url>
   <url>
+    <loc>https://yougikou.github.io/openroutes/en/</loc>
+  </url>
+  <url>
+    <loc>https://yougikou.github.io/openroutes/zh/</loc>
+  </url>
+  <url>
     <loc>https://yougikou.github.io/openroutes/app/</loc>
   </url>
 </urlset>
