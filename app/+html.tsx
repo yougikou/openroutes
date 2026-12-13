@@ -8,14 +8,12 @@ import { GA_MEASUREMENT_ID } from '../utils/analyticsConfig';
 // <script> tags to define global variables.
 export default function Root({ children }: PropsWithChildren) {
   return (
-    <html lang="en">
+    <html lang="ja">
       <head>
         <meta charSet="utf-8" />
         <meta httpEquiv="X-UA-Compatible" content="IE=edge" />
         <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no" />
-        <meta name="description" content="Serverless route sharing platform for outdoor enthusiasts." />
         <meta property="og:site_name" content="OpenRoutes" />
-        <meta name="twitter:card" content="summary_large_image" />
         <meta name="theme-color" content="#00BA63" />
 
         {GA_MEASUREMENT_ID ? (

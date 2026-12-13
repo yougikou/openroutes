@@ -206,11 +206,15 @@ export default function RouteDetailScreen() {
     }
   };
 
+  const canonicalRouteUrl = `https://yougikou.github.io/openroutes/app/detail?id=${routeItem.number}`;
   const structuredData = {
     "@context": "https://schema.org",
     "@type": "WebPage",
     "name": routeItem.title,
-    "description": routeItem.description,
+    "description": routeItem.description || `Route shared by ${routeItem.user.login}`,
+    "url": canonicalRouteUrl,
+    "inLanguage": i18n.locale,
+    "datePublished": routeItem.created_at,
     "author": {
         "@type": "Person",
         "name": routeItem.user.login
@@ -225,6 +229,8 @@ export default function RouteDetailScreen() {
         <meta name="description" content={routeItem.description || `Route shared by ${routeItem.user.login}`} />
         <meta property="og:title" content={routeItem.title} />
         <meta property="og:description" content={routeItem.description || `Route shared by ${routeItem.user.login}`} />
+        <meta property="og:url" content={canonicalRouteUrl} />
+        <link rel="canonical" href={canonicalRouteUrl} />
         {routeItem.coverimg?.uri && <meta property="og:image" content={routeItem.coverimg.uri} />}
         <meta property="og:type" content="article" />
         <script type="application/ld+json">

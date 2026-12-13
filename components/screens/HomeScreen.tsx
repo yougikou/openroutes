@@ -11,14 +11,18 @@ import togpx from 'togpx';
 import Redirector from '../Redirector';
 import RouteCard from '../RouteCard';
 import { useRouter, usePathname } from 'expo-router';
+import Head from 'expo-router/head';
 import { downloadFile } from '../../utils/FileHelper';
 import { convertBlobUrlToRawUrl, isRouteFilePendingArchive } from '../../utils/url';
 import { cacheRouteDetail, getRouteCache, updateRouteCache, resetRouteCache } from '../../utils/RouteCache';
 import PageHeading from '../PageHeading';
 import { layout } from '../designTokens';
+import { useLanguage } from '../i18n/LanguageContext';
 
 const FILTERS: RouteFilters = { state: 'open' };
 const PER_PAGE = 10;
+const STATIC_BROWSE_TITLE = '日本の登山・ハイキングルート検索｜OpenRoutes';
+const STATIC_BROWSE_DESCRIPTION = '山行記録とGPSログから、登山・ハイキング・徒歩・サイクリングのコースを検索。距離や所要時間を見比べ、対応ルートはGPX・KML形式で出力できます。';
 
 interface SnackbarState {
   isVisible: boolean;
@@ -31,6 +35,9 @@ const INITIAL_SNACKBAR_STATE: SnackbarState = {
 };
 
 const HomeScreen = (): React.ReactElement => {
+  useLanguage(); // Re-render localized text and search metadata after language changes.
+  const seoTitle = typeof window === 'undefined' ? STATIC_BROWSE_TITLE : i18n.t('seo_home_title');
+  const seoDescription = typeof window === 'undefined' ? STATIC_BROWSE_DESCRIPTION : i18n.t('seo_home_description');
   const router = useRouter();
   const pathname = usePathname();
   const theme = useTheme();
@@ -346,6 +353,16 @@ const HomeScreen = (): React.ReactElement => {
 
   return (
     <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
+      <Head>
+        <title>{seoTitle}</title>
+        <meta name="description" content={seoDescription} />
+        <link rel="canonical" href="https://yougikou.github.io/openroutes/app/" />
+        <meta property="og:title" content={seoTitle} />
+        <meta property="og:description" content={seoDescription} />
+        <meta property="og:url" content="https://yougikou.github.io/openroutes/app/" />
+        <meta property="og:type" content="website" />
+        <meta name="twitter:card" content="summary" />
+      </Head>
       <Redirector />
       {/* Header with Search */}
       <Surface style={[styles.headerContainer, { backgroundColor: theme.colors.surface }]} elevation={2}>

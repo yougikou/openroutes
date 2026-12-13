@@ -2,6 +2,7 @@ import React, { useState, useCallback } from 'react';
 import { View, FlatList, StyleSheet, Platform, RefreshControl } from 'react-native';
 import { Appbar, List, IconButton, Text, useTheme, Divider, Button, Portal, Dialog } from 'react-native-paper';
 import { useRouter, useFocusEffect } from 'expo-router';
+import NoIndex from '../../../components/NoIndex';
 import i18n from '../../../components/i18n/i18n';
 import { getOfflineMaps, deleteOfflineMap, OfflineMap } from '../../../utils/offlineMapUtils';
 
@@ -93,6 +94,7 @@ export default function OfflineMapsScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
+      <NoIndex />
       <Appbar.Header elevated>
         <Appbar.Content title={i18n.t('offline_manage_title')} />
       </Appbar.Header>

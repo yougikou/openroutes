@@ -2,7 +2,7 @@
   "expo": {
     "name": "openroutes",
     "slug": "openroutes",
-    "version": "1.2.1",
+    "version": "1.2.2",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -35,9 +35,9 @@
       "name": "OpenRoutes",
       "backgroundColor": "#FFFFFF",
       "themeColor": "#00BA63",
-      "description": "Serverless route sharing platform",
+      "description": "日本の登山・ハイキングコースやサイクリングルートを、GPSログと山行記録から検索・共有。",
       "dir": "auto",
-      "lang": "en",
+      "lang": "ja",
       "orientation": "portrait"
     },
     "extra": {
