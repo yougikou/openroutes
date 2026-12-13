@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { StyleSheet, View, Platform, useWindowDimensions, ScrollView } from 'react-native';
 import { FlashList, type FlashListRef, type ListRenderItem } from '@shopify/flash-list';
-import { Appbar, Searchbar, Snackbar, ActivityIndicator, useTheme, Surface, IconButton, Text, Button, Chip } from 'react-native-paper';
+import { Appbar, Searchbar, Snackbar, ActivityIndicator, useTheme, Surface, IconButton, Text, Button, Chip, Portal, Dialog } from 'react-native-paper';
 import type { FeatureCollection } from 'geojson';
 import i18n from '../i18n/i18n';
 import { fetchIssues, type RouteIssue, type RouteFilters } from '../apis/GitHubAPI';
-import { readData } from '../apis/StorageAPI';
+import { readData, storeData } from '../apis/StorageAPI';
 import tokml from 'geojson-to-kml';
 import togpx from 'togpx';
 import Redirector from '../Redirector';
@@ -21,6 +21,7 @@ import { useLanguage } from '../i18n/LanguageContext';
 
 const FILTERS: RouteFilters = { state: 'open' };
 const PER_PAGE = 10;
+const USAGE_NOTICE_STORAGE_KEY = 'site_usage_notice_acknowledged_v1';
 const STATIC_BROWSE_TITLE = '日本の登山・ハイキングルート検索｜OpenRoutes';
 const STATIC_BROWSE_DESCRIPTION = '山行記録とGPSログから、登山・ハイキング・徒歩・サイクリングのコースを検索。距離や所要時間を見比べ、対応ルートはGPX・KML形式で出力できます。';
 
@@ -61,6 +62,7 @@ const HomeScreen = (): React.ReactElement => {
   const [loadError, setLoadError] = useState(false);
   const [hasMore, setHasMore] = useState(true);
   const [snackbar, setSnackbar] = useState<SnackbarState>(INITIAL_SNACKBAR_STATE);
+  const [isUsageNoticeVisible, setIsUsageNoticeVisible] = useState(false);
   const listRef = useRef<FlashListRef<RouteIssue> | null>(null);
   const requestIdRef = useRef(0);
   const isLoadingRef = useRef(false);
@@ -68,6 +70,26 @@ const HomeScreen = (): React.ReactElement => {
   const restoreFrameRef = useRef<number | null>(null);
   const restoreTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const isNavigatingAwayRef = useRef(false);
+
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+
+    let isMounted = true;
+    void readData(USAGE_NOTICE_STORAGE_KEY).then((acknowledged) => {
+      if (isMounted && acknowledged !== 'true') {
+        setIsUsageNoticeVisible(true);
+      }
+    });
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  const acknowledgeUsageNotice = useCallback(async () => {
+    await storeData(USAGE_NOTICE_STORAGE_KEY, 'true');
+    setIsUsageNoticeVisible(false);
+  }, []);
 
   // Determine if we are restoring from cache to prevent animation re-run
   const isRestored = useRef(getRouteCache().issues.length > 0);
@@ -428,6 +450,35 @@ const HomeScreen = (): React.ReactElement => {
       <Snackbar visible={snackbar.isVisible} onDismiss={hideSnackbar} action={{ label: i18n.t('confirm'), onPress: hideSnackbar }}>
         {snackbar.message}
       </Snackbar>
+
+      <Portal>
+        <Dialog
+          visible={isUsageNoticeVisible}
+          onDismiss={() => undefined}
+          dismissable={false}
+          style={{ maxHeight: '85%' }}
+        >
+          <Dialog.Title>{i18n.t('usage_notice_title')}</Dialog.Title>
+          <Dialog.ScrollArea>
+            <ScrollView contentContainerStyle={{ gap: 12, paddingHorizontal: 0, paddingVertical: 8 }}>
+              <Text variant="bodyMedium">{i18n.t('usage_notice_intro')}</Text>
+              <Text variant="bodyMedium">{i18n.t('usage_notice_providers')}</Text>
+              <Text variant="bodyMedium">{i18n.t('usage_notice_analytics')}</Text>
+              <Text variant="bodyMedium">{i18n.t('usage_notice_location')}</Text>
+              <Text variant="bodyMedium">{i18n.t('usage_notice_submission')}</Text>
+              <Text variant="bodyMedium">{i18n.t('usage_notice_storage_privacy')}</Text>
+              <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
+                {i18n.t('usage_notice_details')}
+              </Text>
+            </ScrollView>
+          </Dialog.ScrollArea>
+          <Dialog.Actions>
+            <Button mode="contained" onPress={() => void acknowledgeUsageNotice()}>
+              {i18n.t('usage_notice_continue')}
+            </Button>
+          </Dialog.Actions>
+        </Dialog>
+      </Portal>
     </View>
   );
 };
