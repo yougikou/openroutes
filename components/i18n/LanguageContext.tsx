@@ -34,7 +34,13 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   useEffect(() => {
     if (Platform.OS === 'web' && typeof document !== 'undefined') {
-      document.documentElement.lang = pathname === '/' ? 'ja' : locale;
+      const normalizedPathname = pathname.replace(/\/+$/, '') || '/';
+      const landingPageLocale: Record<string, string> = {
+        '/': 'ja',
+        '/en': 'en',
+        '/zh': 'zh-CN',
+      };
+      document.documentElement.lang = landingPageLocale[normalizedPathname] ?? locale;
     }
   }, [locale, pathname]);
 

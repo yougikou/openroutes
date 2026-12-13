@@ -15,6 +15,11 @@ export default function Root({ children }: PropsWithChildren) {
         <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no" />
         <meta property="og:site_name" content="OpenRoutes" />
         <meta name="theme-color" content="#00BA63" />
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `(() => { const path = window.location.pathname.replace(/\\/+$/, '') || '/'; const locales = { '/': 'ja', '/en': 'en', '/zh': 'zh-CN' }; if (locales[path]) document.documentElement.lang = locales[path]; })();`,
+          }}
+        />
 
         {GA_MEASUREMENT_ID ? (
           <>
