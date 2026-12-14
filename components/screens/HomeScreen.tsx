@@ -13,6 +13,7 @@ import RouteCard from '../RouteCard';
 import { useRouter, usePathname } from 'expo-router';
 import Head from 'expo-router/head';
 import { downloadFile } from '../../utils/FileHelper';
+import { createRouteFilename } from '../../utils/routeFilename';
 import { convertBlobUrlToRawUrl, isRouteFilePendingArchive } from '../../utils/url';
 import { cacheRouteDetail, getRouteCache, updateRouteCache, resetRouteCache } from '../../utils/RouteCache';
 import PageHeading from '../PageHeading';
@@ -103,7 +104,7 @@ const HomeScreen = (): React.ReactElement => {
   }, []);
 
   const downloadGpxFile = useCallback(
-    async (name: string, url?: string | null) => {
+    async (routeNumber: number, name: string, url?: string | null) => {
       if (url && isRouteFilePendingArchive(url)) {
         showSnackbar(i18n.t('detail_preview_archiving'));
         return;
@@ -117,7 +118,7 @@ const HomeScreen = (): React.ReactElement => {
         const response = await fetch(convertBlobUrlToRawUrl(url));
         const geoJsonData = (await response.json()) as FeatureCollection;
         const data = togpx(geoJsonData);
-        const filename = name.replace(/[^a-z0-9]/gi, '_').toLowerCase() + '.gpx';
+        const filename = createRouteFilename(routeNumber, name, 'gpx');
         await downloadFile(data, filename, 'application/gpx+xml');
       } catch (error) {
         console.error('Failed to download gpx or convert GeoJSON', error);
@@ -128,7 +129,7 @@ const HomeScreen = (): React.ReactElement => {
   );
 
   const downloadKmlFile = useCallback(
-    async (name: string, url?: string | null) => {
+    async (routeNumber: number, name: string, url?: string | null) => {
       if (url && isRouteFilePendingArchive(url)) {
         showSnackbar(i18n.t('detail_preview_archiving'));
         return;
@@ -142,7 +143,7 @@ const HomeScreen = (): React.ReactElement => {
         const response = await fetch(convertBlobUrlToRawUrl(url));
         const geoJsonData = (await response.json()) as FeatureCollection;
         const data = tokml(geoJsonData);
-        const filename = name.replace(/[^a-z0-9]/gi, '_').toLowerCase() + '.kml';
+        const filename = createRouteFilename(routeNumber, name, 'kml');
         await downloadFile(data, filename, 'application/vnd.google-earth.kml+xml');
       } catch (error) {
         console.error('Failed to download kml or convert GeoJSON', error);

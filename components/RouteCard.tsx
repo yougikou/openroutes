@@ -12,8 +12,8 @@ interface RouteCardProps {
   index: number;
   shouldAnimate?: boolean;
   onDetailPress: (item: RouteIssue) => void;
-  onGpxPress: (title: string, uri: string | null) => void;
-  onKmlPress: (title: string, uri: string | null) => void;
+  onGpxPress: (routeNumber: number, title: string, uri: string | null) => void;
+  onKmlPress: (routeNumber: number, title: string, uri: string | null) => void;
   onMapPress: (uri: string | null, title: string, routeId: number) => void;
 }
 
@@ -126,8 +126,8 @@ const RouteCard = memo(({ item, index, shouldAnimate = true, onDetailPress, onGp
                 onDismiss={() => setMenuVisible(false)}
                 anchor={<IconButton icon="dots-vertical" accessibilityLabel={i18n.t('more_actions')} onPress={(event) => { event.stopPropagation(); setMenuVisible(true); }} />}
               >
-                <Menu.Item leadingIcon="download" onPress={() => { setMenuVisible(false); onGpxPress(item.title, geoJsonUri); }} title={i18n.t('home_download_gpx')} disabled={!geoJsonUri} />
-                <Menu.Item leadingIcon="download" onPress={() => { setMenuVisible(false); onKmlPress(item.title, geoJsonUri); }} title={i18n.t('home_download_kml')} disabled={!geoJsonUri} />
+                <Menu.Item leadingIcon="download" onPress={() => { setMenuVisible(false); onGpxPress(item.number, item.title, geoJsonUri); }} title={i18n.t('home_download_gpx')} disabled={!geoJsonUri} />
+                <Menu.Item leadingIcon="download" onPress={() => { setMenuVisible(false); onKmlPress(item.number, item.title, geoJsonUri); }} title={i18n.t('home_download_kml')} disabled={!geoJsonUri} />
               </Menu>
             </View>
           </View>

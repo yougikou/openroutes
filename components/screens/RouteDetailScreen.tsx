@@ -12,6 +12,7 @@ import { cacheRouteDetail, getCachedRouteDetail } from '../../utils/RouteCache';
 import { readData } from '../apis/StorageAPI';
 import { convertBlobUrlToRawUrl, isRouteFilePendingArchive } from '../../utils/url';
 import { downloadFile } from '../../utils/FileHelper';
+import { createRouteFilename } from '../../utils/routeFilename';
 import type { FeatureCollection } from 'geojson';
 import togpx from 'togpx';
 import tokml from 'geojson-to-kml';
@@ -166,8 +167,8 @@ export default function RouteDetailScreen() {
       if (!response.ok) throw new Error(`GeoJSON request failed (${response.status})`);
       const geojson = await response.json() as FeatureCollection;
       const data = format === 'gpx' ? togpx(geojson) : tokml(geojson);
-      const safeName = routeItem.title.replace(/[^a-z0-9]/gi, '_').toLowerCase() || `route_${routeItem.number}`;
-      await downloadFile(data, `${safeName}.${format}`, format === 'gpx' ? 'application/gpx+xml' : 'application/vnd.google-earth.kml+xml');
+      const filename = createRouteFilename(routeItem.number, routeItem.title, format);
+      await downloadFile(data, filename, format === 'gpx' ? 'application/gpx+xml' : 'application/vnd.google-earth.kml+xml');
     } catch (error) {
       console.error(`Failed to export ${format.toUpperCase()}`, error);
       setSnackbarMsg(i18n.t('detail_export_error'));
