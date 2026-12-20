@@ -22,7 +22,7 @@ import PageHeading from '../PageHeading';
 import { layout } from '../designTokens';
 import RoutePreview from '../RoutePreview';
 
-// ... RouteData type definitions
+const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 type RouteData = {
   name: string | null;
   type: 'hiking' | 'walking' | 'cycling' | null;
@@ -77,6 +77,9 @@ export default function ShareScreen() {
 
   const [routeData, setRouteData] = React.useState<RouteData>(initialRouteData);
   const [githubToken, setGithubToken] = useState<string | null>(null);
+  const [isImporting, setIsImporting] = useState(false);
+  const isImportingRef = useRef(false);
+  const importSeqRef = useRef(0);
 
   const [isSubmitDialogVisible, setSubmitDialogVisible] = useState(false);
   const [isCheckDialogVisible, setCheckDialogVisible] = useState(false);
@@ -165,46 +168,67 @@ export default function ShareScreen() {
   const closeMenu = () => setMenuVisible(false);
 
   const pickFile = async (): Promise<void> => {
+    if (isImportingRef.current) return;
+    isImportingRef.current = true;
+    setIsImporting(true);
+    const importSeq = ++importSeqRef.current;
+
     try {
       const res = await DocumentPicker.getDocumentAsync({
         type: '*/*',
         multiple: false,
+        base64: false,
       });
 
+      if (importSeqRef.current !== importSeq) return;
       if (res.canceled || !res.assets || res.assets.length === 0) {
-        updateRouteData('fileInfo', null);
         return;
       }
 
       const [asset] = res.assets;
 
-      if (!asset.name.endsWith('.gpx') && !asset.name.endsWith('.kml')) {
-        setCheckDialogVisible(true);
+      const isGpx = /\.gpx$/i.test(asset.name);
+      if (!isGpx && !/\.kml$/i.test(asset.name)) {
+        if (importSeqRef.current === importSeq) setCheckDialogVisible(true);
         return;
       }
 
-      updateRouteData('type', null);
-      updateRouteData('difficulty', null);
-      updateRouteData('duration_hour', null);
-      updateRouteData('durationSource', 'estimated');
-      updateRouteData('geojsonData', null);
-      updateRouteData('date', null);
-      updateRouteData('distance_km', null);
-      updateRouteData('start_point', null);
-      updateRouteData('end_point', null);
-      const baseName = asset.name.split('.').slice(0, -1).join('.');
-      updateRouteData('originFileName', baseName);
-      updateRouteData('name', baseName);
-      const sizeKb = asset.size ? asset.size / 1000 : 0;
-      updateRouteData('fileInfo', 'File: ' + asset.name + ' Size: ' + sizeKb + ' kb');
+      const size = asset.file?.size ?? asset.size;
+      if (typeof size === 'number' && size === 0) {
+        onToggleSnackBar(i18n.t('share_file_empty'));
+        return;
+      }
+      if (typeof size === 'number' && size > MAX_UPLOAD_BYTES) {
+        onToggleSnackBar(i18n.t('share_file_too_large'));
+        return;
+      }
+      const baseName = asset.name.slice(0, -4);
 
-      const handleGeoJson = (convertedData: FeatureCollection | null, metadataDate: Date | null = null) => {
-        if (!convertedData) {
+      const parseFile = (content: string, sizeKb: string) => {
+        const invalidXml = () => { throw new Error('Invalid XML'); };
+        const parser = new DOMParser({
+          errorHandler: {
+            warning: (message) => console.warn('Route file XML warning:', message),
+            error: invalidXml,
+            fatalError: invalidXml,
+          },
+        });
+        const xml = parser.parseFromString(content, 'text/xml');
+        if (xml.documentElement?.localName?.toLowerCase() !== (isGpx ? 'gpx' : 'kml')
+          || xml.getElementsByTagName('parsererror').length) invalidXml();
+
+        const converted = isGpx ? toGeoJSON.gpx(xml) : toGeoJSON.kml(xml);
+        const fixedData = validateAndFixGeoJson(converted as FeatureCollection);
+        if (!fixedData.features.some(({ geometry }) =>
+          geometry.type === 'LineString' || geometry.type === 'MultiLineString')) {
+          onToggleSnackBar(i18n.t('share_file_no_track'));
           return;
         }
-
-        const fixedData = validateAndFixGeoJson(convertedData);
-
+        if (new TextEncoder().encode(JSON.stringify(fixedData)).byteLength > MAX_UPLOAD_BYTES) {
+          onToggleSnackBar(i18n.t('share_geojson_too_large'));
+          return;
+        }
+        const metadataDate = isGpx ? extractGpxMetadataDate(xml) : null;
         const recordDate = extractRecordDate(fixedData) ?? metadataDate;
         const distance = calculateDistance(fixedData);
         const recordedDuration = calculateDuration(fixedData);
@@ -229,47 +253,46 @@ export default function ShareScreen() {
         // Replace route state from one complete parsed snapshot so a new file
         // cannot inherit metadata from the route that was previously open.
         setRouteData(nextRouteData);
+        if (githubToken === null) onToggleSnackBar(i18n.t('share_file_info_warn'));
       };
 
-      const parseFile = (fileContent: string) => {
-        const parser = new DOMParser();
-        const xmlDoc = parser.parseFromString(fileContent, 'text/xml');
-        let convertedData: FeatureCollection | null = null;
-        if (asset.name.endsWith('.gpx')) {
-          convertedData = toGeoJSON.gpx(xmlDoc) as FeatureCollection;
-        } else if (asset.name.endsWith('.kml')) {
-          convertedData = toGeoJSON.kml(xmlDoc) as FeatureCollection;
-        }
-        const metadataDate = asset.name.endsWith('.gpx') ? extractGpxMetadataDate(xmlDoc) : null;
-        handleGeoJson(convertedData, metadataDate);
-      };
-
+      // Await the reader so both asynchronous reads and parsing share the catch below.
+      let content: string;
       if (Platform.OS === 'web' && asset.file) {
-        const reader = new FileReader();
-        reader.onload = (event) => {
-          const result = event.target?.result;
-          if (typeof result === 'string') {
-            parseFile(result);
-          }
-        };
-        reader.readAsText(asset.file);
+        const file = asset.file;
+        content = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onerror = reader.onabort = () => reject(reader.error);
+          reader.onload = () => {
+            if (typeof reader.result === 'string') resolve(reader.result);
+            else reject(new Error('Expected text'));
+          };
+          reader.readAsText(file);
+        });
       } else {
-        // Native or URI available
-        try {
-          const response = await fetch(asset.uri);
-          const fileContent = await response.text();
-          parseFile(fileContent);
-        } catch (e) {
-          console.error("Failed to read file", e);
-          onToggleSnackBar("Error reading file");
-        }
+        const response = await fetch(asset.uri);
+        if (!response.ok) throw new Error('File read failed');
+        content = await response.text();
       }
-
-      if (githubToken === null) {
-        onToggleSnackBar(i18n.t('share_file_info_warn'));
+      if (importSeqRef.current !== importSeq) return;
+      const actualBytes = new TextEncoder().encode(content).byteLength;
+      if (actualBytes === 0) {
+        onToggleSnackBar(i18n.t('share_file_empty'));
+        return;
       }
-    } catch (err) {
-      console.error(err);
+      if (actualBytes > MAX_UPLOAD_BYTES) {
+        onToggleSnackBar(i18n.t('share_file_too_large'));
+        return;
+      }
+      parseFile(content, (actualBytes / 1000).toFixed(1));
+    } catch (error) {
+      console.warn('Failed to parse route file:', error);
+      if (importSeqRef.current === importSeq) onToggleSnackBar(i18n.t('share_file_parse_failed'));
+    } finally {
+      if (importSeqRef.current === importSeq) {
+        isImportingRef.current = false;
+        setIsImporting(false);
+      }
     }
   };
 
@@ -444,6 +467,11 @@ export default function ShareScreen() {
     fetchToken();
   }, [route]);
 
+  useEffect(() => () => {
+    importSeqRef.current += 1;
+    isImportingRef.current = false;
+  }, []);
+
   useEffect(() => {
     if (!editDraft || Platform.OS !== 'android') return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -514,9 +542,14 @@ export default function ShareScreen() {
             </View>
 
             <View style={styles.uploadRow}>
-              <Pressable onPress={pickFile} style={styles.uploadButton}>
+              <Pressable onPress={pickFile} style={styles.uploadButton} disabled={isImporting} accessibilityState={{ disabled: isImporting, busy: isImporting }}>
                 <View style={[styles.uploadPlaceholder, { borderColor: theme.colors.outline, backgroundColor: theme.colors.surfaceVariant }]}>
-                  {routeData.fileInfo ? (
+                  {isImporting ? (
+                    <View style={{ alignItems: 'center', gap: 8 }}>
+                      <ActivityIndicator animating />
+                      <Text variant="bodySmall" style={{ color: theme.colors.secondary }}>{i18n.t('loading')}</Text>
+                    </View>
+                  ) : routeData.fileInfo ? (
                     <View style={{ alignItems: 'center' }}>
                       <IconButton icon="file-check" size={40} iconColor={theme.colors.primary} />
                       <Text variant="bodyMedium" numberOfLines={1} style={{ fontWeight: 'bold', marginTop: 4 }}>{routeData.originFileName}</Text>
@@ -606,10 +639,6 @@ export default function ShareScreen() {
 
       <ProgressCircle isProcessing={isProcessing} />
 
-      <Snackbar visible={snackbar.isVisible} onDismiss={() => onToggleSnackBar("")}>
-        {snackbar.message}
-      </Snackbar>
-
       {/* Responsive FAB Container */}
       {(!editDraft && routeData.geojsonData && routeData.name) ? (
         <View pointerEvents="box-none" style={styles.fabContainer}>
@@ -623,6 +652,15 @@ export default function ShareScreen() {
           />
         </View>
       ) : null}
+
+      <Snackbar
+        visible={snackbar.isVisible}
+        onDismiss={() => onToggleSnackBar('')}
+        wrapperStyle={{ bottom: !editDraft && routeData.geojsonData && routeData.name ? 88 : 0 }}
+        action={{ label: i18n.t('confirm'), onPress: () => onToggleSnackBar('') }}
+      >
+        {snackbar.message}
+      </Snackbar>
 
       <SubmitConfirmDialog isVisible={isSubmitDialogVisible} setVisible={setSubmitDialogVisible} handleSubmit={handleSubmit} />
       <CheckDialog isVisible={isCheckDialogVisible} setVisible={setCheckDialogVisible} />
