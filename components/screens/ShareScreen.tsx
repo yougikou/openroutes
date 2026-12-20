@@ -22,7 +22,7 @@ import PageHeading from '../PageHeading';
 import { layout } from '../designTokens';
 import RoutePreview from '../RoutePreview';
 
-// ... RouteData type definitions
+const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 type RouteData = {
   name: string | null;
   type: 'hiking' | 'walking' | 'cycling' | null;
@@ -169,42 +169,50 @@ export default function ShareScreen() {
       const res = await DocumentPicker.getDocumentAsync({
         type: '*/*',
         multiple: false,
+        base64: false,
       });
 
       if (res.canceled || !res.assets || res.assets.length === 0) {
-        updateRouteData('fileInfo', null);
         return;
       }
 
       const [asset] = res.assets;
 
-      if (!asset.name.endsWith('.gpx') && !asset.name.endsWith('.kml')) {
+      const isGpx = /\.gpx$/i.test(asset.name);
+      if (!isGpx && !/\.kml$/i.test(asset.name)) {
         setCheckDialogVisible(true);
         return;
       }
 
-      updateRouteData('type', null);
-      updateRouteData('difficulty', null);
-      updateRouteData('duration_hour', null);
-      updateRouteData('durationSource', 'estimated');
-      updateRouteData('geojsonData', null);
-      updateRouteData('date', null);
-      updateRouteData('distance_km', null);
-      updateRouteData('start_point', null);
-      updateRouteData('end_point', null);
-      const baseName = asset.name.split('.').slice(0, -1).join('.');
-      updateRouteData('originFileName', baseName);
-      updateRouteData('name', baseName);
-      const sizeKb = asset.size ? asset.size / 1000 : 0;
-      updateRouteData('fileInfo', 'File: ' + asset.name + ' Size: ' + sizeKb + ' kb');
+      const size = asset.file?.size ?? asset.size;
+      if (!size || size > MAX_UPLOAD_BYTES) {
+        onToggleSnackBar('请选择非空且不超过 25 MB 的 GPX 或 KML 文件');
+        return;
+      }
+      const baseName = asset.name.slice(0, -4);
+      const sizeKb = size / 1000;
 
-      const handleGeoJson = (convertedData: FeatureCollection | null, metadataDate: Date | null = null) => {
-        if (!convertedData) {
+      const parseFile = (content: string) => {
+        const invalidXml = () => { throw new Error('Invalid XML'); };
+        const parser = new DOMParser({
+          errorHandler: { warning: invalidXml, error: invalidXml, fatalError: invalidXml },
+        });
+        const xml = parser.parseFromString(content, 'text/xml');
+        if (xml.documentElement?.localName?.toLowerCase() !== (isGpx ? 'gpx' : 'kml')
+          || xml.getElementsByTagName('parsererror').length) invalidXml();
+
+        const converted = isGpx ? toGeoJSON.gpx(xml) : toGeoJSON.kml(xml);
+        const fixedData = validateAndFixGeoJson(converted as FeatureCollection);
+        if (!fixedData.features.some(({ geometry }) =>
+          geometry.type === 'LineString' || geometry.type === 'MultiLineString')) {
+          onToggleSnackBar('文件中没有包含至少两个有效坐标的轨迹');
           return;
         }
-
-        const fixedData = validateAndFixGeoJson(convertedData);
-
+        if (new TextEncoder().encode(JSON.stringify(fixedData)).byteLength > MAX_UPLOAD_BYTES) {
+          onToggleSnackBar('转换后的 GeoJSON 超过 25 MB');
+          return;
+        }
+        const metadataDate = isGpx ? extractGpxMetadataDate(xml) : null;
         const recordDate = extractRecordDate(fixedData) ?? metadataDate;
         const distance = calculateDistance(fixedData);
         const recordedDuration = calculateDuration(fixedData);
@@ -229,47 +237,30 @@ export default function ShareScreen() {
         // Replace route state from one complete parsed snapshot so a new file
         // cannot inherit metadata from the route that was previously open.
         setRouteData(nextRouteData);
+        if (githubToken === null) onToggleSnackBar(i18n.t('share_file_info_warn'));
       };
 
-      const parseFile = (fileContent: string) => {
-        const parser = new DOMParser();
-        const xmlDoc = parser.parseFromString(fileContent, 'text/xml');
-        let convertedData: FeatureCollection | null = null;
-        if (asset.name.endsWith('.gpx')) {
-          convertedData = toGeoJSON.gpx(xmlDoc) as FeatureCollection;
-        } else if (asset.name.endsWith('.kml')) {
-          convertedData = toGeoJSON.kml(xmlDoc) as FeatureCollection;
-        }
-        const metadataDate = asset.name.endsWith('.gpx') ? extractGpxMetadataDate(xmlDoc) : null;
-        handleGeoJson(convertedData, metadataDate);
-      };
-
+      // Await the reader so both asynchronous reads and parsing share the catch below.
+      let content: string;
       if (Platform.OS === 'web' && asset.file) {
-        const reader = new FileReader();
-        reader.onload = (event) => {
-          const result = event.target?.result;
-          if (typeof result === 'string') {
-            parseFile(result);
-          }
-        };
-        reader.readAsText(asset.file);
+        const file = asset.file;
+        content = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onerror = reader.onabort = () => reject(reader.error);
+          reader.onload = () => {
+            if (typeof reader.result === 'string') resolve(reader.result);
+            else reject(new Error('Expected text'));
+          };
+          reader.readAsText(file);
+        });
       } else {
-        // Native or URI available
-        try {
-          const response = await fetch(asset.uri);
-          const fileContent = await response.text();
-          parseFile(fileContent);
-        } catch (e) {
-          console.error("Failed to read file", e);
-          onToggleSnackBar("Error reading file");
-        }
+        const response = await fetch(asset.uri);
+        if (!response.ok) throw new Error('File read failed');
+        content = await response.text();
       }
-
-      if (githubToken === null) {
-        onToggleSnackBar(i18n.t('share_file_info_warn'));
-      }
-    } catch (err) {
-      console.error(err);
+      parseFile(content);
+    } catch {
+      onToggleSnackBar('无法读取或解析文件，请检查 GPX 或 KML 格式');
     }
   };
 

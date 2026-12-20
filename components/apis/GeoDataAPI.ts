@@ -1,9 +1,6 @@
 import * as turf from '@turf/turf';
-import type { Feature, FeatureCollection, LineString, MultiLineString } from 'geojson';
+import type { Feature, FeatureCollection, Geometry, LineString, Point, Position } from 'geojson';
 
-type TimedFeature = Feature<LineString, { coordTimes?: string[] }>;
-
-type AnyFeature = FeatureCollection['features'][number];
 export type RouteType = 'hiking' | 'walking' | 'cycling' | null;
 
 // Simple average travel speeds used only for a clearly labeled, editable estimate.
@@ -21,10 +18,45 @@ export const estimateDurationFromDistance = (distanceKm: number, routeType: Rout
   return Math.max(0.1, roundedHours);
 };
 
-export const extractRecordDate = (geojson: FeatureCollection): Date | null => {
-  const match = /\d{4}-\d{2}-\d{2}/.exec(JSON.stringify(geojson));
-  if (match && match.length > 0) {
-    return new Date(match[0]);
+function validDay(day: string): boolean {
+  const date = new Date(day);
+  return Number.isFinite(date.getTime()) && date.toISOString().startsWith(day);
+}
+
+function parseTime(value: unknown): Date | null {
+  if (typeof value !== 'string') return null;
+  const text = value.trim();
+  if (!/^\d{4}-\d{2}-\d{2}(?:[Tt ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:[Zz]|[+-]\d{2}:?\d{2})?)?$/.test(text)
+    || !validDay(text.slice(0, 10))) return null;
+  const date = new Date(text);
+  return Number.isFinite(date.getTime()) ? date : null;
+}
+
+function* timesOf(value: unknown): Generator<unknown> {
+  if (!Array.isArray(value)) return;
+  for (const item of value) {
+    if (Array.isArray(item)) yield* item;
+    else yield item;
+  }
+}
+
+export const extractRecordDate = ({ features }: FeatureCollection): Date | null => {
+  for (const { properties } of features) {
+    for (const time of timesOf(properties?.coordTimes)) {
+      if (typeof time === 'string' && parseTime(time)) return new Date(time.trim().slice(0, 10));
+    }
+  }
+  for (const { properties } of features) {
+    const time = properties?.time;
+    if (parseTime(time)) return new Date(time.trim().slice(0, 10));
+  }
+  for (const { properties } of features) {
+    for (const [key, value] of Object.entries(properties ?? {})) {
+      if (key === 'time' || typeof value !== 'string') continue;
+      for (const [day] of value.matchAll(/(?<!\d)\d{4}-\d{2}-\d{2}(?!\d)/g)) {
+        if (validDay(day)) return new Date(day);
+      }
+    }
   }
   return null;
 };
@@ -42,42 +74,69 @@ export const extractGpxMetadataDate = (xmlDoc: Document): Date | null => {
       const value = time.textContent?.trim();
       if (!value) continue;
 
-      const date = new Date(value);
-      if (!Number.isNaN(date.getTime())) return date;
+      const date = parseTime(value);
+      if (date) return date;
     }
   }
 
   return null;
 };
 
-export const calculateDistance = (geojson: FeatureCollection): number => {
-  let totalDistance = 0;
-  geojson.features.forEach((feature) => {
-    if (feature.geometry?.type === 'LineString' || feature.geometry?.type === 'MultiLineString') {
-      totalDistance += turf.length(feature, { units: 'kilometers' });
-    }
-  });
+function validPosition(p: Position): boolean {
+  return Array.isArray(p) && p.length >= 2 && p.every(Number.isFinite)
+    && Math.abs(p[0]) <= 180 && Math.abs(p[1]) <= 90;
+}
 
-  return parseFloat(totalDistance.toFixed(1));
+function* parts(geometry: Geometry): Generator<Exclude<Geometry, { type: 'GeometryCollection' }>> {
+  if (!geometry) return;
+  if (geometry.type === 'GeometryCollection') {
+    for (const child of geometry.geometries) yield* parts(child);
+  } else yield geometry;
+}
+
+function* segments(data: FeatureCollection): Generator<Position[]> {
+  for (const feature of data.features) {
+    for (const geometry of parts(feature.geometry)) {
+      if (geometry.type === 'LineString') yield geometry.coordinates;
+      if (geometry.type === 'MultiLineString') yield* geometry.coordinates;
+    }
+  }
+}
+
+export const calculateDistance = (geojson: FeatureCollection): number => {
+  let total = 0;
+  for (const segment of segments(geojson)) {
+    let previous: Position | null = null;
+    for (const point of segment) {
+      if (!validPosition(point)) {
+        previous = null;
+        continue;
+      }
+      if (previous) {
+        const km = turf.distance(previous, point);
+        if (Number.isFinite(km)) total += km;
+      }
+      previous = point;
+    }
+  }
+  return Number(total.toFixed(1));
 };
 
 export const calculateDuration = (geojson: FeatureCollection): number | null => {
   let totalDurationMs = 0;
 
   geojson.features.forEach((feature) => {
-    const times = (feature as TimedFeature).properties?.coordTimes;
-    if (!Array.isArray(times) || times.length < 2) return;
-
     let startTime = Number.POSITIVE_INFINITY;
     let endTime = Number.NEGATIVE_INFINITY;
     let validTimestampCount = 0;
-    times.forEach((time) => {
-      const timestamp = new Date(time).getTime();
-      if (!Number.isFinite(timestamp)) return;
+    for (const time of timesOf(feature.properties?.coordTimes)) {
+      const date = parseTime(time);
+      if (!date) continue;
+      const timestamp = date.getTime();
       startTime = Math.min(startTime, timestamp);
       endTime = Math.max(endTime, timestamp);
       validTimestampCount += 1;
-    });
+    }
     if (validTimestampCount < 2) return;
 
     const durationMs = endTime - startTime;
@@ -90,83 +149,71 @@ export const calculateDuration = (geojson: FeatureCollection): number | null => 
   return Math.max(0.1, roundedHours);
 };
 
-export const getStartEndPoint = (geojson: FeatureCollection): { start_point: number[] | null, end_point: number[] | null } => {
-  const tracks = geojson.features.filter(
-    (f) => f.geometry?.type === 'LineString' || f.geometry?.type === 'MultiLineString'
-  ) as Feature<LineString | MultiLineString>[];
-
-  if (tracks.length === 0) {
-    return { start_point: null, end_point: null };
-  }
-
-  const firstTrack = tracks[0];
-  const lastTrack = tracks[tracks.length - 1];
-
-  let start: number[] | null = null;
-  let end: number[] | null = null;
-
-  if (firstTrack.geometry.type === 'LineString') {
-    const coords = firstTrack.geometry.coordinates;
-    if (coords.length > 0) {
-      start = coords[0];
-    }
-  } else if (firstTrack.geometry.type === 'MultiLineString') {
-    const coords = firstTrack.geometry.coordinates;
-    if (coords.length > 0 && coords[0].length > 0) {
-      start = coords[0][0];
+export const getStartEndPoint = (geojson: FeatureCollection) => {
+  let start: Position | null = null;
+  let end: Position | null = null;
+  for (const segment of segments(geojson)) {
+    for (const point of segment) {
+      if (!validPosition(point)) continue;
+      start ??= point;
+      end = point;
     }
   }
-
-  if (lastTrack.geometry.type === 'LineString') {
-    const coords = lastTrack.geometry.coordinates;
-    if (coords.length > 0) {
-      end = coords[coords.length - 1];
-    }
-  } else if (lastTrack.geometry.type === 'MultiLineString') {
-    const coords = lastTrack.geometry.coordinates;
-    if (coords.length > 0 && coords[coords.length - 1].length > 0) {
-      const lastSegment = coords[coords.length - 1];
-      end = lastSegment[lastSegment.length - 1];
-    }
-  }
-
   return { start_point: start, end_point: end };
 };
 
 export const validateAndFixGeoJson = (geojson: FeatureCollection): FeatureCollection => {
-  const tracks = geojson.features.filter(
-    (f) => f.geometry?.type === 'LineString' || f.geometry?.type === 'MultiLineString'
-  );
-  const points = geojson.features.filter((f) => f.geometry?.type === 'Point');
-
-  if (tracks.length === 0 && points.length > 50) {
-    console.log('Detected point-only GPX, converting to track...');
-
-    const coordinates = points.map((p) => (p.geometry as any).coordinates);
-    const times = points.map((p) => p.properties?.time).filter((t) => t);
-
-    const properties: any = {
-      name: 'Converted Track',
-    };
-
-    if (times.length === coordinates.length) {
-      properties.coordTimes = times;
+  const features: Feature[] = [];
+  const points: Feature<Point>[] = [];
+  let hasTrack = false;
+  for (const feature of geojson.features) {
+    for (const geometry of parts(feature.geometry)) {
+      if (geometry.type === 'Point' && validPosition(geometry.coordinates)) {
+        const point = { ...feature, geometry };
+        points.push(point);
+        features.push(point);
+      }
+      if (geometry.type !== 'LineString' && geometry.type !== 'MultiLineString') continue;
+      const lines = geometry.type === 'LineString' ? [geometry.coordinates] : geometry.coordinates;
+      const coordinates: Position[][] = [];
+      const times: unknown[][] = [];
+      const source = feature.properties?.coordTimes;
+      lines.forEach((line, index) => {
+        const stamps = Array.isArray(source?.[index]) ? source[index] : source;
+        const clean: Position[] = [];
+        const aligned: unknown[] = [];
+        line.forEach((point, i) => {
+          if (!validPosition(point)) return;
+          clean.push(point);
+          if (Array.isArray(stamps)) aligned.push(stamps[i]);
+        });
+        if (clean.length < 2) return;
+        coordinates.push(clean);
+        times.push(aligned);
+      });
+      if (!coordinates.length) continue;
+      hasTrack = true;
+      const single = geometry.type === 'LineString';
+      features.push({
+        ...feature,
+        properties: Array.isArray(source)
+          ? { ...feature.properties, coordTimes: single ? times[0] : times }
+          : feature.properties,
+        geometry: single ? { type: 'LineString', coordinates: coordinates[0] }
+          : { type: 'MultiLineString', coordinates },
+      });
     }
-
-    const newTrack: Feature<LineString> = {
-      type: 'Feature',
-      properties: properties,
-      geometry: {
-        type: 'LineString',
-        coordinates: coordinates as any,
-      },
-    };
-
-    return {
-      ...geojson,
-      features: [newTrack],
-    };
   }
 
-  return geojson;
+  if (!hasTrack && points.length > 50) {
+    const times = points.map(point => point.properties?.time);
+    const track: Feature<LineString> = {
+      type: 'Feature',
+      properties: { name: 'Converted Track' },
+      geometry: { type: 'LineString', coordinates: points.map(point => point.geometry.coordinates) },
+    };
+    if (times.every(parseTime)) track.properties.coordTimes = times;
+    return { ...geojson, features: [track] };
+  }
+  return { ...geojson, features };
 };
