@@ -630,8 +630,8 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
            <Text variant="bodySmall" style={[styles.cssWarningText, { color: theme.colors.onErrorContainer }]}>
              {i18n.t('map_css_failed', { defaultValue: 'Map styles could not load.' })}
            </Text>
-           <Button compact onPress={() => { setCssFailed(false); retry(); }}>{i18n.t('retry')}</Button>
-           <IconButton icon="close" size={18} onPress={() => setCssFailed(false)} />
+           <Button compact textColor={theme.colors.onErrorContainer} onPress={() => { setCssFailed(false); retry(); }}>{i18n.t('retry')}</Button>
+           <IconButton icon="close" size={18} iconColor={theme.colors.onErrorContainer} accessibilityLabel={i18n.t('close', { defaultValue: 'Close' })} onPress={() => setCssFailed(false)} />
          </Surface>}
          {isOfflineFallback && <Surface style={[
            styles.offlineBadge,
