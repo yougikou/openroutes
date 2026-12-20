@@ -1,0 +1,65 @@
+{
+  "schema_version": "1.0.0",
+  "registry_version": "1.0.0",
+  "project": "openroutes",
+  "default_branch": "main",
+  "description": "OpenRoutes reusable multi-agent roles, skills, and workflow registry.",
+  "skills": {
+    "orca-handoff": ".orca/skills/orca-handoff.md",
+    "openroutes-guardrails": ".orca/skills/openroutes-guardrails.md",
+    "geo-data-audit": ".orca/skills/geo-data-audit.md"
+  },
+  "workflows": {
+    "openroutes-weekly-improve": ".orca/workflows/openroutes-weekly-improve.md"
+  },
+  "roles": [
+    {
+      "id": "pm-director",
+      "title": "资深产品经理（PM Director）",
+      "role_file": ".orca/roles/pm-director.md",
+      "default_provider": "antigravity",
+      "skills": [
+        "orca-handoff",
+        "openroutes-guardrails",
+        "geo-data-audit"
+      ],
+      "requires_worktree": false
+    },
+    {
+      "id": "ui-visual-designer",
+      "title": "资深界面设计师（UI Visual Designer）",
+      "role_file": ".orca/roles/ui-visual-designer.md",
+      "default_provider": "antigravity",
+      "skills": [
+        "orca-handoff",
+        "openroutes-guardrails",
+        "geo-data-audit"
+      ],
+      "requires_worktree": false
+    },
+    {
+      "id": "architect-coder",
+      "title": "资深架构师 + 程序员（Architect Coder）",
+      "role_file": ".orca/roles/architect-coder.md",
+      "default_provider": "codex",
+      "skills": [
+        "orca-handoff",
+        "openroutes-guardrails",
+        "geo-data-audit"
+      ],
+      "requires_worktree": true
+    },
+    {
+      "id": "qa-reviewer",
+      "title": "资深测试人员与代码审查员（QA Reviewer）",
+      "role_file": ".orca/roles/qa-reviewer.md",
+      "default_provider": "antigravity",
+      "skills": [
+        "orca-handoff",
+        "openroutes-guardrails",
+        "geo-data-audit"
+      ],
+      "requires_worktree": false
+    }
+  ]
+}
