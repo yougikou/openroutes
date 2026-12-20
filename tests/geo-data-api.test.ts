@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { FeatureCollection, Geometry, Position } from "geojson";
+import { DOMParser } from "@xmldom/xmldom";
 // @ts-expect-error Node loads TypeScript source directly and requires the extension.
 import * as geo from "../components/apis/GeoDataAPI.ts";
 
@@ -22,6 +23,20 @@ test("record date prefers timestamps and never serializes geometry", () => {
   assert.equal(geo.extractRecordDate(data(null, { name: "2024-02-30 hike 2024-03-01" }))?.getUTCMonth(), 2);
   assert.equal(geo.extractRecordDate(data(null, { coordTimes: invalid, time: "2024-02-30" })), null);
   assert.equal(geo.extractRecordDate(data()), null);
+  assert.equal(geo.extractRecordDate({ type: "FeatureCollection", features: null } as unknown as FeatureCollection), null);
+});
+
+test("GPX metadata dates support prefixed tags and reject invalid values", () => {
+  const prefixed = new DOMParser().parseFromString(
+    `<g:gpx xmlns:g="http://www.topografix.com/GPX/1/1"><g:metadata><g:time>${start}</g:time></g:metadata></g:gpx>`,
+    "text/xml",
+  );
+  const invalid = new DOMParser().parseFromString(
+    "<gpx><metadata><time>2024-02-30T01:00:00Z</time></metadata></gpx>",
+    "text/xml",
+  );
+  assert.equal(geo.extractGpxMetadataDate(prefixed as unknown as Document)?.toISOString(), new Date(start).toISOString());
+  assert.equal(geo.extractGpxMetadataDate(invalid as unknown as Document), null);
 });
 
 test("duration ignores invalid values and handles unsorted and nested timestamps", () => {
@@ -33,6 +48,16 @@ test("duration ignores invalid values and handles unsorted and nested timestamps
   const multi = data({ type: "MultiLineString", coordinates: [[a,b], [b,a]] },
     { coordTimes: [[null, start], [], [end, ...invalid]] });
   assert.equal(geo.calculateDuration(multi), 2);
+});
+
+test("MultiLineString cleanup leaves timestamps empty for a segment without coordTimes", () => {
+  const route = data(
+    { type: "MultiLineString", coordinates: [[a, b], [b, a]] },
+    { coordTimes: [[start, end]] },
+  );
+  const fixed = geo.validateAndFixGeoJson(route);
+  assert.deepEqual(fixed.features[0].properties.coordTimes, [[start, end], []]);
+  assert.equal(geo.calculateDuration(fixed), 2);
 });
 
 test("empty or invalid tracks have no usable geometry", () => {
@@ -73,6 +98,15 @@ test("coordinate cleanup keeps timestamps aligned and converts over 50 valid poi
   const track = geo.validateAndFixGeoJson(points).features[0];
   assert.equal(track.geometry.type, "LineString");
   assert.equal(track.properties.coordTimes.length, 51);
+});
+
+test("coordinate cleanup keeps valid 3D points and drops invalid elevations", () => {
+  for (const elevation of [null, NaN]) {
+    const coordinates = [[0, 0, elevation], [1, 0, elevation]] as unknown as Position[];
+    const fixed = geo.validateAndFixGeoJson(data(line(coordinates)));
+    assert.deepEqual((fixed.features[0].geometry as { coordinates: Position[] }).coordinates, [a, b]);
+    assert.equal(geo.calculateDistance(fixed), 111.2);
+  }
 });
 
 test("estimates use route speeds, walking fallback and minimum duration", () => {

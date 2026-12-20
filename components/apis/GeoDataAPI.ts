@@ -40,17 +40,22 @@ function* timesOf(value: unknown): Generator<unknown> {
   }
 }
 
-export const extractRecordDate = ({ features }: FeatureCollection): Date | null => {
-  for (const { properties } of features) {
+export const extractRecordDate = (geojson: FeatureCollection): Date | null => {
+  if (!Array.isArray(geojson?.features)) return null;
+
+  for (const feature of geojson.features) {
+    const properties = feature?.properties;
     for (const time of timesOf(properties?.coordTimes)) {
       if (typeof time === 'string' && parseTime(time)) return new Date(time.trim().slice(0, 10));
     }
   }
-  for (const { properties } of features) {
+  for (const feature of geojson.features) {
+    const properties = feature?.properties;
     const time = properties?.time;
     if (parseTime(time)) return new Date(time.trim().slice(0, 10));
   }
-  for (const { properties } of features) {
+  for (const feature of geojson.features) {
+    const properties = feature?.properties;
     for (const [key, value] of Object.entries(properties ?? {})) {
       if (key === 'time' || typeof value !== 'string') continue;
       for (const [day] of value.matchAll(/(?<!\d)\d{4}-\d{2}-\d{2}(?!\d)/g)) {
@@ -83,19 +88,27 @@ export const extractGpxMetadataDate = (xmlDoc: Document): Date | null => {
 };
 
 function validPosition(p: Position): boolean {
-  return Array.isArray(p) && p.length >= 2 && p.every(Number.isFinite)
+  return Array.isArray(p) && p.length >= 2
+    && Number.isFinite(p[0]) && Number.isFinite(p[1])
     && Math.abs(p[0]) <= 180 && Math.abs(p[1]) <= 90;
+}
+
+function cleanPosition(p: Position): Position {
+  return p.length > 2 && !Number.isFinite(p[2]) ? [p[0], p[1]] : p;
 }
 
 function* parts(geometry: Geometry): Generator<Exclude<Geometry, { type: 'GeometryCollection' }>> {
   if (!geometry) return;
   if (geometry.type === 'GeometryCollection') {
+    if (!Array.isArray(geometry.geometries)) return;
     for (const child of geometry.geometries) yield* parts(child);
   } else yield geometry;
 }
 
 function* segments(data: FeatureCollection): Generator<Position[]> {
+  if (!Array.isArray(data?.features)) return;
   for (const feature of data.features) {
+    if (!feature?.geometry) continue;
     for (const geometry of parts(feature.geometry)) {
       if (geometry.type === 'LineString') yield geometry.coordinates;
       if (geometry.type === 'MultiLineString') yield* geometry.coordinates;
@@ -123,6 +136,7 @@ export const calculateDistance = (geojson: FeatureCollection): number => {
 };
 
 export const calculateDuration = (geojson: FeatureCollection): number | null => {
+  if (!Array.isArray(geojson?.features)) return null;
   let totalDurationMs = 0;
 
   geojson.features.forEach((feature) => {
@@ -163,13 +177,14 @@ export const getStartEndPoint = (geojson: FeatureCollection) => {
 };
 
 export const validateAndFixGeoJson = (geojson: FeatureCollection): FeatureCollection => {
+  if (!Array.isArray(geojson?.features)) return { type: 'FeatureCollection', features: [] };
   const features: Feature[] = [];
   const points: Feature<Point>[] = [];
   let hasTrack = false;
   for (const feature of geojson.features) {
     for (const geometry of parts(feature.geometry)) {
       if (geometry.type === 'Point' && validPosition(geometry.coordinates)) {
-        const point = { ...feature, geometry };
+        const point = { ...feature, geometry: { ...geometry, coordinates: cleanPosition(geometry.coordinates) } };
         points.push(point);
         features.push(point);
       }
@@ -179,12 +194,14 @@ export const validateAndFixGeoJson = (geojson: FeatureCollection): FeatureCollec
       const times: unknown[][] = [];
       const source = feature.properties?.coordTimes;
       lines.forEach((line, index) => {
-        const stamps = Array.isArray(source?.[index]) ? source[index] : source;
+        const stamps = geometry.type === 'LineString'
+          ? (Array.isArray(source?.[0]) ? source[0] : source)
+          : (Array.isArray(source?.[index]) ? source[index] : undefined);
         const clean: Position[] = [];
         const aligned: unknown[] = [];
         line.forEach((point, i) => {
           if (!validPosition(point)) return;
-          clean.push(point);
+          clean.push(cleanPosition(point));
           if (Array.isArray(stamps)) aligned.push(stamps[i]);
         });
         if (clean.length < 2) return;

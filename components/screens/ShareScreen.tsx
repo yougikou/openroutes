@@ -77,6 +77,9 @@ export default function ShareScreen() {
 
   const [routeData, setRouteData] = React.useState<RouteData>(initialRouteData);
   const [githubToken, setGithubToken] = useState<string | null>(null);
+  const [isImporting, setIsImporting] = useState(false);
+  const isImportingRef = useRef(false);
+  const importSeqRef = useRef(0);
 
   const [isSubmitDialogVisible, setSubmitDialogVisible] = useState(false);
   const [isCheckDialogVisible, setCheckDialogVisible] = useState(false);
@@ -165,6 +168,11 @@ export default function ShareScreen() {
   const closeMenu = () => setMenuVisible(false);
 
   const pickFile = async (): Promise<void> => {
+    if (isImportingRef.current) return;
+    isImportingRef.current = true;
+    setIsImporting(true);
+    const importSeq = ++importSeqRef.current;
+
     try {
       const res = await DocumentPicker.getDocumentAsync({
         type: '*/*',
@@ -172,6 +180,7 @@ export default function ShareScreen() {
         base64: false,
       });
 
+      if (importSeqRef.current !== importSeq) return;
       if (res.canceled || !res.assets || res.assets.length === 0) {
         return;
       }
@@ -180,22 +189,29 @@ export default function ShareScreen() {
 
       const isGpx = /\.gpx$/i.test(asset.name);
       if (!isGpx && !/\.kml$/i.test(asset.name)) {
-        setCheckDialogVisible(true);
+        if (importSeqRef.current === importSeq) setCheckDialogVisible(true);
         return;
       }
 
       const size = asset.file?.size ?? asset.size;
-      if (!size || size > MAX_UPLOAD_BYTES) {
-        onToggleSnackBar('请选择非空且不超过 25 MB 的 GPX 或 KML 文件');
+      if (typeof size === 'number' && size === 0) {
+        onToggleSnackBar(i18n.t('share_file_empty'));
+        return;
+      }
+      if (typeof size === 'number' && size > MAX_UPLOAD_BYTES) {
+        onToggleSnackBar(i18n.t('share_file_too_large'));
         return;
       }
       const baseName = asset.name.slice(0, -4);
-      const sizeKb = size / 1000;
 
-      const parseFile = (content: string) => {
+      const parseFile = (content: string, sizeKb: string) => {
         const invalidXml = () => { throw new Error('Invalid XML'); };
         const parser = new DOMParser({
-          errorHandler: { warning: invalidXml, error: invalidXml, fatalError: invalidXml },
+          errorHandler: {
+            warning: (message) => console.warn('Route file XML warning:', message),
+            error: invalidXml,
+            fatalError: invalidXml,
+          },
         });
         const xml = parser.parseFromString(content, 'text/xml');
         if (xml.documentElement?.localName?.toLowerCase() !== (isGpx ? 'gpx' : 'kml')
@@ -205,11 +221,11 @@ export default function ShareScreen() {
         const fixedData = validateAndFixGeoJson(converted as FeatureCollection);
         if (!fixedData.features.some(({ geometry }) =>
           geometry.type === 'LineString' || geometry.type === 'MultiLineString')) {
-          onToggleSnackBar('文件中没有包含至少两个有效坐标的轨迹');
+          onToggleSnackBar(i18n.t('share_file_no_track'));
           return;
         }
         if (new TextEncoder().encode(JSON.stringify(fixedData)).byteLength > MAX_UPLOAD_BYTES) {
-          onToggleSnackBar('转换后的 GeoJSON 超过 25 MB');
+          onToggleSnackBar(i18n.t('share_geojson_too_large'));
           return;
         }
         const metadataDate = isGpx ? extractGpxMetadataDate(xml) : null;
@@ -258,9 +274,25 @@ export default function ShareScreen() {
         if (!response.ok) throw new Error('File read failed');
         content = await response.text();
       }
-      parseFile(content);
-    } catch {
-      onToggleSnackBar('无法读取或解析文件，请检查 GPX 或 KML 格式');
+      if (importSeqRef.current !== importSeq) return;
+      const actualBytes = new TextEncoder().encode(content).byteLength;
+      if (actualBytes === 0) {
+        onToggleSnackBar(i18n.t('share_file_empty'));
+        return;
+      }
+      if (actualBytes > MAX_UPLOAD_BYTES) {
+        onToggleSnackBar(i18n.t('share_file_too_large'));
+        return;
+      }
+      parseFile(content, (actualBytes / 1000).toFixed(1));
+    } catch (error) {
+      console.warn('Failed to parse route file:', error);
+      if (importSeqRef.current === importSeq) onToggleSnackBar(i18n.t('share_file_parse_failed'));
+    } finally {
+      if (importSeqRef.current === importSeq) {
+        isImportingRef.current = false;
+        setIsImporting(false);
+      }
     }
   };
 
@@ -435,6 +467,11 @@ export default function ShareScreen() {
     fetchToken();
   }, [route]);
 
+  useEffect(() => () => {
+    importSeqRef.current += 1;
+    isImportingRef.current = false;
+  }, []);
+
   useEffect(() => {
     if (!editDraft || Platform.OS !== 'android') return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -505,9 +542,14 @@ export default function ShareScreen() {
             </View>
 
             <View style={styles.uploadRow}>
-              <Pressable onPress={pickFile} style={styles.uploadButton}>
+              <Pressable onPress={pickFile} style={styles.uploadButton} disabled={isImporting} accessibilityState={{ disabled: isImporting, busy: isImporting }}>
                 <View style={[styles.uploadPlaceholder, { borderColor: theme.colors.outline, backgroundColor: theme.colors.surfaceVariant }]}>
-                  {routeData.fileInfo ? (
+                  {isImporting ? (
+                    <View style={{ alignItems: 'center', gap: 8 }}>
+                      <ActivityIndicator animating />
+                      <Text variant="bodySmall" style={{ color: theme.colors.secondary }}>{i18n.t('loading')}</Text>
+                    </View>
+                  ) : routeData.fileInfo ? (
                     <View style={{ alignItems: 'center' }}>
                       <IconButton icon="file-check" size={40} iconColor={theme.colors.primary} />
                       <Text variant="bodyMedium" numberOfLines={1} style={{ fontWeight: 'bold', marginTop: 4 }}>{routeData.originFileName}</Text>
@@ -597,10 +639,6 @@ export default function ShareScreen() {
 
       <ProgressCircle isProcessing={isProcessing} />
 
-      <Snackbar visible={snackbar.isVisible} onDismiss={() => onToggleSnackBar("")}>
-        {snackbar.message}
-      </Snackbar>
-
       {/* Responsive FAB Container */}
       {(!editDraft && routeData.geojsonData && routeData.name) ? (
         <View pointerEvents="box-none" style={styles.fabContainer}>
@@ -614,6 +652,15 @@ export default function ShareScreen() {
           />
         </View>
       ) : null}
+
+      <Snackbar
+        visible={snackbar.isVisible}
+        onDismiss={() => onToggleSnackBar('')}
+        wrapperStyle={{ bottom: !editDraft && routeData.geojsonData && routeData.name ? 88 : 0 }}
+        action={{ label: i18n.t('confirm'), onPress: () => onToggleSnackBar('') }}
+      >
+        {snackbar.message}
+      </Snackbar>
 
       <SubmitConfirmDialog isVisible={isSubmitDialogVisible} setVisible={setSubmitDialogVisible} handleSubmit={handleSubmit} />
       <CheckDialog isVisible={isCheckDialogVisible} setVisible={setCheckDialogVisible} />
