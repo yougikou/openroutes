@@ -22,7 +22,7 @@ version: 1.0.0
 
 ## 2. 默认 Provider
 
-- **`antigravity`**（`requires_worktree: false`）：聚焦跨组件 UI/交互规范检查、Leaflet 交互审计与 PR diff 交叉审查。
+- **`antigravity`**（`model: gemini-helium`，`effort: high`，`requires_worktree: false`）：聚焦跨组件 UI/交互规范检查、Leaflet 交互审计与 PR diff 交叉审查。
 
 ## 3. 必读 Skill 引用
 

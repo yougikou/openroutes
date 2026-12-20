@@ -21,7 +21,7 @@ version: 1.0.0
 
 ## 2. 默认 Provider
 
-- **`antigravity`**（`requires_worktree: false`）：利用大上下文能力完成仓库巡检、需求梳理与《改进 Brief》编写。
+- **`antigravity`**（`model: gemini-helium`，`effort: high`，`requires_worktree: false`）：利用大上下文能力完成仓库巡检、需求梳理与《改进 Brief》编写。
 
 ## 3. 必读 Skill 引用
 
@@ -36,7 +36,7 @@ version: 1.0.0
 - 可选：GitHub Issues 列表、上轮未解决项、线上反馈。
 
 ### 输出（精简《改进 Brief》）
-写入指定报告路径（或随 `worker_done` 摘要返回），结构如下：
+写入 `/Users/yougikou/orca/reports/openroutes/` 下指定报告路径（严禁写入 `~/Library/Application Support/`；并随 `worker_done` 摘要返回），结构如下：
 
 ```markdown
 # OpenRoutes 改进 Brief（<日期/周期>）

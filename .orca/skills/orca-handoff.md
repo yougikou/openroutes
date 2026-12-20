@@ -37,7 +37,7 @@ ORCA orchestration send \
 补充约束：
 - 若派发 preamble 中提供了明确的 `--from`、`--task-id`、`--dispatch-id` 或 `--run`，必须原样使用。
 - 即使你执行的检查命令（如 `npm run typecheck` 或 `npm run predeploy`）报错，只要你已完成分配的分析/修复尝试并把真实报错作为证据记录清楚，**分析/审查类任务**应以 `--outcome succeeded` 回报并在正文列出问题；只有因环境阻塞、权限缺失或需求矛盾导致**任务无法完成**时，才使用 `--outcome failed`。
-- 若产出了较长报告（如《改进 Brief》、审查清单、PR 汇总说明），请写入文件并附带 `--report-path <path>`。
+- 若产出了较长报告（如《改进 Brief》、审查清单、PR 汇总说明），统一写入 `/Users/yougikou/orca/reports/openroutes/`（例如 `<日期>-<run或任务>-<角色>.md`）并附带 `--report-path <path>`；**禁止**写入 `~/Library/Application Support/` 下的会话内部目录，也不要向仓库根目录散落临时报告文件。
 - 若存在代码改动，必须填写 `--files-modified`（例如 `components/apis/GeoDataAPI.ts,utils/offlineTileCoverage.ts`）；只读任务可省略该参数。
 
 ## 3. 阻塞与需人工确认：必须通过 `orca orchestration ask` 上报

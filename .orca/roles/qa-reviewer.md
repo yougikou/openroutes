@@ -22,7 +22,7 @@ version: 1.0.0
 
 ## 2. 默认 Provider
 
-- **`antigravity`**（`requires_worktree: false`）：利用大上下文优势完成规范核对、跨文件 diff 审查与构建/风险审计；如需提交新增单元测试代码，建议委派 `codex` 在独立 Worktree 中完成。
+- **`antigravity`**（`model: gemini-helium`，`effort: high`，`requires_worktree: false`）：利用大上下文优势完成规范核对、跨文件 diff 审查与构建/风险审计；如需提交新增单元测试代码，建议委派 `codex`（`gpt-6-luna` / `xhigh`）在独立 Worktree 中完成。
 
 ## 3. 必读 Skill 引用
 

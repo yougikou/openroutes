@@ -34,7 +34,7 @@ flowchart LR
 ## 2. 各阶段执行规范
 
 ### Stage 1：巡检与 Brief 产出（`pm-director`）
-- **Provider / 工作区**：`antigravity` / `--worktree current`（只读，不改业务代码）。
+- **Provider / 模型 / 工作区**：`antigravity`（`gemini-helium` / `high`） / `--worktree current`（只读，不改业务代码）。
 - **输入**：巡检范围（`app/`、`components/`、`utils/`、`worker/`、`scripts/`、`.github/workflows/`、可选 GitHub Issues）。
 - **必读 Skill**：`orca-handoff`、`openroutes-guardrails`、`geo-data-audit`。
 - **退出标准**：
@@ -44,7 +44,7 @@ flowchart LR
 - **注意**：协调者须先审阅 Brief 再启动 Stage 2（不要盲目依赖 Task completed 自动放行有问题的 Brief）。
 
 ### Stage 2：并行独立 Worktree 实现（`architect-coder` × 1~3）
-- **Provider / 工作区**：`codex` / `--worktree new-child --name <short-name>`（每个子任务一个独立 Git Worktree，分支互不干扰）。
+- **Provider / 模型 / 工作区**：`codex`（`gpt-6-luna` / `xhigh`） / `--worktree new-child --name <short-name>`（每个子任务一个独立 Git Worktree，分支互不干扰）。
 - **文件隔离铁律**：任意两个并行子任务不得修改同一文件；若无法拆分，则合并为一个子任务或改为串行。
 - **必读 Skill**：`orca-handoff`、`openroutes-guardrails`、`geo-data-audit`。
 - **退出标准**：
@@ -53,11 +53,11 @@ flowchart LR
   - 发送 `worker_done`，附带 `--files-modified`、验证输出与已知风险。
 
 ### Stage 3：交叉审查（`ui-visual-designer` + `qa-reviewer` 并行）
-- **Provider / 工作区**：`antigravity` / `--worktree current`（只读审查，不改业务代码）。
+- **Provider / 模型 / 工作区**：`antigravity`（`gemini-helium` / `high`） / `--worktree current`（只读审查，不改业务代码）。
 - **职责分工**：
   - `ui-visual-designer`：聚焦 `MapScreen.tsx` / `WorldMapScreen.tsx` Leaflet 交互、移动端 PWA 布局、加载态/空态/离线态、多语言溢出与 `designTokens.ts` 一致性。
   - `qa-reviewer`：逐项核对 `openroutes-guardrails.md` 与 `geo-data-audit.md`，复核 `npm run typecheck` 与 `npm run predeploy`（确认 `dist/version.json` 未被 `sw.js` 预缓存、未污染仓库），并检查是否需要派发 `codex` 在独立 Worktree 补充边界单元测试（当前仓库无 Jest/Vitest/ESLint，可用 Node 22 内置 `node --test` 验证纯函数）。
-- **返修闭环**：若任一审查返回 `CHANGES_REQUESTED`，协调者通过 `orca orchestration send --to dispatch:<architect_dispatch_id>` 将修复清单发回原 `architect-coder` Worktree 继续修复（**不要**另起新 Worker），修复后再复审。
+- 返修原则：若任一审查返回 `CHANGES_REQUESTED`，优先通过 `orca orchestration send --to dispatch:<architect_dispatch_id>` 将修复清单发回原 `architect-coder` Worktree 继续修复；若需切换至默认模型（`gpt-6-luna` / `xhigh`），则在该现有 Worktree 上用 `worker-start --worktree <selector> --model gpt-6-luna --effort xhigh` 启动。修复后再复审。
 
 ### Stage 4：汇总 PR 说明与发布前核对（Master Coordinator）
 汇总所有通过审查的 Worktree 产出 PR 说明，必须包含：
@@ -72,44 +72,52 @@ flowchart LR
 
 ## 3. Orca CLI 编排模板
 
-> 以下 `orca` 代表本会话解析出的 Orca CLI 可执行文件；多行 spec 建议写入临时文件配合 `--spec-file <path>` 传递，避免 shell 转义问题。
+> 以下 `orca` 代表本会话解析出的 Orca CLI 可执行文件；多行 spec 与报告统一存放于 `/Users/yougikou/orca/reports/openroutes/`（严禁写入 `~/Library/Application Support/`），通过 `--spec-file <path>` 传递，避免 shell 转义问题。
 
 ```bash
 # 0. 创建本周 Run
 orca orchestration run-create --environment local --objective 'openroutes-weekly-improve'
 
-# 1. 启动 pm-director（只读巡检，当前工作区）
+# 1. 启动 pm-director（只读巡检，当前工作区；Gemini Helium 高档）
 orca orchestration worker-start \
   --environment local \
   --worktree current \
   --agent antigravity \
+  --model gemini-helium \
+  --effort high \
   --task-title 'Weekly patrol & Brief' \
-  --spec 'Read .orca/roles/pm-director.md and all referenced skills under .orca/skills/. Inspect OpenRoutes (app/, components/, utils/, worker/, scripts/, .github/workflows/) and produce a concise Improvement Brief with 1-3 conflict-free subtasks. Send worker_done when finished.'
+  --spec 'Read .orca/roles/pm-director.md and all referenced skills under .orca/skills/. Inspect OpenRoutes (app/, components/, utils/, worker/, scripts/, .github/workflows/) and write a concise Improvement Brief with 1-3 conflict-free subtasks to /Users/yougikou/orca/reports/openroutes/. Send worker_done when finished.'
 
-# 2. 审阅 Brief 后，并行启动 1~3 个 architect-coder（独立 Git Worktree）
+# 2. 审阅 Brief 后，并行启动 1~3 个 architect-coder（独立 Git Worktree；Codex Luna 极高档）
 # 注意：独立 worker 应在同一个 shell 调用内并发启动，或使用 --deps 绑定 DAG 依赖。
 orca orchestration worker-start \
   --environment local \
   --worktree new-child \
   --name weekly-task-a \
   --agent codex \
+  --model gpt-6-luna \
+  --effort xhigh \
   --task-title 'Task A: <简短标题>' \
   --spec 'Read .orca/roles/architect-coder.md and all referenced skills. Implement Task A from the Improvement Brief. Allowed files: <...>. Run npm run typecheck (and npm run predeploy if web/SW/build touched). Send worker_done with --files-modified.'
 
-# 3. Task A~C 完成后，并行启动 ui-visual-designer 与 qa-reviewer 交叉审查
+# 3. Task A~C 完成后，并行启动 ui-visual-designer 与 qa-reviewer 交叉审查（Gemini Helium 高档）
 orca orchestration worker-start \
   --environment local \
   --worktree current \
   --agent antigravity \
+  --model gemini-helium \
+  --effort high \
   --task-title 'UI cross-review' \
-  --spec 'Read .orca/roles/ui-visual-designer.md and referenced skills. Review diffs from worktree(s) <...>. Send worker_done with PASS/CHANGES_REQUESTED report.'
+  --spec 'Read .orca/roles/ui-visual-designer.md and referenced skills. Review diffs from worktree(s) <...>. Write report under /Users/yougikou/orca/reports/openroutes/ and send worker_done with PASS/CHANGES_REQUESTED.'
 
 orca orchestration worker-start \
   --environment local \
   --worktree current \
   --agent antigravity \
+  --model gemini-helium \
+  --effort high \
   --task-title 'QA & guardrails review' \
-  --spec 'Read .orca/roles/qa-reviewer.md and referenced skills. Review diffs from worktree(s) <...> against openroutes-guardrails.md and geo-data-audit.md. Verify typecheck/predeploy. Send worker_done with APPROVE/CHANGES_REQUESTED report.'
+  --spec 'Read .orca/roles/qa-reviewer.md and referenced skills. Review diffs from worktree(s) <...> against openroutes-guardrails.md and geo-data-audit.md. Verify typecheck/predeploy. Write report under /Users/yougikou/orca/reports/openroutes/ and send worker_done with APPROVE/CHANGES_REQUESTED.'
 ```
 
 ## 4. 升级与人工决策门槛

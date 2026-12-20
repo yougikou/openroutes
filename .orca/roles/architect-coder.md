@@ -22,7 +22,7 @@ version: 1.0.0
 
 ## 2. 默认 Provider
 
-- **`codex`**（`requires_worktree: true`）：必须在独立 Git Worktree 中运行，与其他并行实现任务严格隔离。
+- **`codex`**（`model: gpt-6-luna`，`effort: xhigh`，`requires_worktree: true`）：必须在独立 Git Worktree 中运行，与其他并行实现任务严格隔离。
 
 ## 3. 必读 Skill 引用
 
