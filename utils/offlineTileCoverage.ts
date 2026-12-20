@@ -1,4 +1,4 @@
-import { booleanIntersects, buffer, bbox } from '@turf/turf';
+import { coordEach, booleanIntersects, buffer, bbox } from '@turf/turf';
 import type {
   Feature,
   FeatureCollection,
@@ -64,7 +64,14 @@ export function getCorridorTileUrls(
   const corridors: Feature<Polygon | MultiPolygon>[] = [];
   for (const lineFeature of lineFeatures) {
     const corridor = buffer(lineFeature, corridorRadiusMeters, { units: 'meters', steps: 8 });
-    if (corridor) corridors.push(corridor);
+    if (!corridor) continue;
+    // Turf wraps buffered vertices back into ±180. Keep each ring near its line.
+    const [west, , east] = bbox(lineFeature);
+    const center = (west + east) / 2;
+    coordEach(corridor, position => {
+      position[0] += 360 * Math.round((center - position[0]) / 360);
+    });
+    corridors.push(corridor);
   }
   if (corridors.length === 0) {
     throw new Error('Could not calculate a buffer around the route.');
@@ -130,7 +137,7 @@ function validateOptions(
   if (!Number.isSafeInteger(maxTiles) || maxTiles < 1) {
     throw new RangeError('maxTiles must be a positive safe integer.');
   }
-  if (!tileUrlTemplate.includes('{z}') ||
+  if (typeof tileUrlTemplate !== "string" || !tileUrlTemplate.includes('{z}') ||
       !tileUrlTemplate.includes('{x}') ||
       !tileUrlTemplate.includes('{y}')) {
     throw new Error('tileUrlTemplate must contain {z}, {x}, and {y}.');
@@ -145,16 +152,18 @@ function splitRouteAtAntimeridian(route: FeatureCollection): Feature<LineString>
       output.push(...splitLine(geometry.coordinates, properties));
       return;
     }
-    if (geometry.type === 'MultiLineString') {
+    if (geometry.type === 'MultiLineString' && Array.isArray(geometry.coordinates)) {
       for (const line of geometry.coordinates) output.push(...splitLine(line, properties));
       return;
     }
-    if (geometry.type === 'GeometryCollection') {
+    if (geometry.type === 'GeometryCollection' && Array.isArray(geometry.geometries)) {
       for (const child of geometry.geometries) appendGeometry(child, properties);
     }
   };
 
+  if (route?.type !== 'FeatureCollection' || !Array.isArray(route.features)) return output;
   for (const feature of route.features) {
+    if (feature?.type !== 'Feature') continue;
     appendGeometry(feature.geometry, (feature.properties ?? {}) as Record<string, unknown>);
   }
   return output;
@@ -164,9 +173,11 @@ function splitLine(
   coordinates: Position[],
   properties: Record<string, unknown> | null,
 ): Feature<LineString>[] {
+  if (!Array.isArray(coordinates)) return [];
   const points = coordinates
-    .filter((position) => position.length >= 2 && Number.isFinite(position[0]) && Number.isFinite(position[1]))
-    .map((position) => [normalizeLongitude(position[0]), clampLatitude(position[1])] as Position);
+    .filter((position) => Array.isArray(position) && position.length >= 2 &&
+      position.every(Number.isFinite) && Math.abs(position[0]) <= 180 && Math.abs(position[1]) <= 90)
+    .map((position) => [position[0], clampLatitude(position[1])] as Position);
   if (points.length < 2) return [];
 
   const lines: Position[][] = [];
@@ -181,7 +192,7 @@ function splitLine(
       const crossesEastward = delta < -180;
       const adjustedLongitude = point[0] + (crossesEastward ? 360 : -360);
       const boundaryLongitude = crossesEastward ? 180 : -180;
-      const fraction = (boundaryLongitude - previous[0]) / (adjustedLongitude - previous[0]);
+      const fraction = adjustedLongitude === previous[0] ? 0 : (boundaryLongitude - previous[0]) / (adjustedLongitude - previous[0]);
       const crossingLatitude = clampLatitude(previous[1] + (point[1] - previous[1]) * fraction);
       current.push([boundaryLongitude, crossingLatitude]);
       if (current.length >= 2) lines.push(current);
@@ -261,11 +272,6 @@ function tileToLatitude(y: number, zoom: number): number {
 
 function clampLatitude(latitude: number): number {
   return Math.max(-MAX_MERCATOR_LATITUDE, Math.min(MAX_MERCATOR_LATITUDE, latitude));
-}
-
-function normalizeLongitude(longitude: number): number {
-  const wrapped = ((longitude + 180) % 360 + 360) % 360 - 180;
-  return wrapped === -180 && longitude > 0 ? 180 : wrapped;
 }
 
 function modulo(value: number, divisor: number): number {

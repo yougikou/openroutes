@@ -165,21 +165,41 @@ const UserLocationMarker = ({ userLocation, heading }: { userLocation: Location.
   );
 };
 
-const FitBounds = ({ data }: { data: any }) => {
+const validPosition = (p: unknown) => Array.isArray(p) && p.length >= 2 &&
+  p.every(Number.isFinite) && Math.abs(p[0]) <= 180 && Math.abs(p[1]) <= 90;
+
+const validLine = (line: unknown) => Array.isArray(line) && line.length >= 2 && line.every(validPosition);
+
+function validateRoute(data: any) {
+  let hasTrack = false;
+  function validGeometry(g: any): boolean {
+    const c = g?.coordinates;
+    switch (g?.type) {
+      case 'Point': return validPosition(c);
+      case 'MultiPoint': return Array.isArray(c) && c.length > 0 && c.every(validPosition);
+      case 'GeometryCollection':
+        return Array.isArray(g.geometries) && g.geometries.every(validGeometry);
+      case 'LineString':
+        if (!validLine(c)) return false;
+        hasTrack = true;
+        return true;
+      case 'MultiLineString':
+        if (!Array.isArray(c) || !c.length || !c.every(validLine)) return false;
+        hasTrack = true;
+        return true;
+      default: return false;
+    }
+  }
+  return data?.type === 'FeatureCollection' && Array.isArray(data.features) &&
+    data.features.every((f: any) => f?.type === 'Feature' && validGeometry(f.geometry)) && hasTrack;
+}
+
+const FitBounds = ({ layer }: { layer: React.RefObject<any> }) => {
   const map = useMap();
   useEffect(() => {
-    if (data && map && L) {
-      try {
-        const geoJsonLayer = L.geoJSON(data);
-        const bounds = geoJsonLayer.getBounds();
-        if (bounds.isValid()) {
-            map.fitBounds(bounds, { padding: [50, 50] });
-        }
-      } catch (e) {
-        console.error("Error fitting bounds", e);
-      }
-    }
-  }, [data, map]);
+    const bounds = layer.current?.getBounds();
+    if (bounds?.isValid()) map.fitBounds(bounds, { padding: [50, 50], maxZoom: 18 });
+  }, [layer, map]);
   return null;
 };
 
@@ -214,27 +234,27 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
     trackRouteOpen(routeId, title ?? '', routeSource);
   }, [geoJsonData, routeId, source, standalone, title]);
 
-  // Inject Leaflet CSS
-  useEffect(() => {
-    if (Platform.OS === 'web') {
-      // Check if link already exists to avoid duplicates
-      if (!document.querySelector('#leaflet-css')) {
-        const link = document.createElement('link');
-        link.id = 'leaflet-css';
-        link.rel = 'stylesheet';
-        link.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
-        document.head.appendChild(link);
-      }
-    }
+  const layer = React.useRef<any>(null);
+  const [attempt, retry] = React.useReducer(count => count + 1, 0);
+  const [cssFailed, setCssFailed] = useState(false);
+  const routeStyle = React.useMemo(() => ({ color: theme.colors.primary, weight: 4 }), [theme.colors.primary]);
 
-    return () => {
-      if (Platform.OS === 'web') {
-        const link = document.getElementById('leaflet-css');
-        if (link) {
-          link.remove();
-        }
-      }
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    const existing = document.querySelector<HTMLLinkElement>('#leaflet-css');
+    const link = existing ?? document.createElement('link');
+    const onError = () => {
+      setCssFailed(true);
+      if (!existing) link.remove();
     };
+    link.addEventListener('error', onError);
+    if (!existing) {
+      link.id = 'leaflet-css';
+      link.rel = 'stylesheet';
+      link.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
+      document.head.appendChild(link);
+    }
+    return () => link.removeEventListener('error', onError);
   }, []);
 
   // Fetch GeoJSON
@@ -244,25 +264,24 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
       setLoading(true);
       setError(null);
       setGeoJsonData(null);
-      if (!url) {
-        setError('No GeoJSON URL provided');
-        setLoading(false);
-        return;
-      }
+      const readLocal = () => getOfflineRouteGeoJson(Number(routeId));
       try {
-        if (source === 'offline' && routeId) {
-          const localData = await getOfflineRouteGeoJson(Number(routeId));
-          if (localData) {
-            if (!cancelled) setGeoJsonData(localData);
-            return;
+        let data = source === 'offline' && routeId ? await readLocal() : null;
+        if (!data) {
+          try {
+            if (!url) throw new Error('Missing route URL');
+            const response = await fetch(convertBlobUrlToRawUrl(url));
+            if (!response.ok) throw new Error('Failed to fetch GeoJSON');
+            data = await response.json();
+          } catch (err) {
+            if (!routeId || source === 'offline' || cancelled) throw err;
+            data = await readLocal();
+            if (!data) throw err;
           }
         }
-
-        const rawUrl = convertBlobUrlToRawUrl(url);
-        const response = await fetch(rawUrl);
-        if (!response.ok) throw new Error('Failed to fetch GeoJSON');
-        const data = await response.json();
-        if (!cancelled) setGeoJsonData(data);
+        if (cancelled) return;
+        if (validateRoute(data)) setGeoJsonData(data);
+        else setError('The route is empty or contains invalid track data.');
       } catch (err) {
         console.error(err);
         if (!cancelled) setError('Failed to load route data');
@@ -272,7 +291,7 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
     };
     void fetchData();
     return () => { cancelled = true; };
-  }, [url, routeId, source]);
+  }, [url, routeId, source, attempt]);
 
   // Track User Location (Background/Auto)
   useEffect(() => {
@@ -461,6 +480,7 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
     return (
       <View style={[styles.center, { backgroundColor: theme.colors.background }]}>
         <Text style={{ color: theme.colors.error }}>{error}</Text>
+        <Button mode="contained" onPress={() => retry()}>Retry</Button>
         <FAB icon="arrow-left" style={styles.backFab} onPress={handleBack} label="Back" />
       </View>
     );
@@ -468,8 +488,10 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
 
   return (
     <View style={styles.container}>
+       {cssFailed && <Text>Map styles could not load. Some controls may appear misplaced.</Text>}
        <View style={styles.mapContainer}>
           <MapContainer
+            preferCanvas={true}
             center={[0, 0]}
             zoom={2}
             style={{ width: '100%', height: '100%' }}
@@ -482,8 +504,8 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
               crossOrigin="anonymous"
             />
 
-            {geoJsonData && <GeoJSON key={url} data={geoJsonData} style={{ color: theme.colors.primary, weight: 4 }} />}
-            {geoJsonData && <FitBounds data={geoJsonData} />}
+            {geoJsonData && <GeoJSON ref={layer} key={url} data={geoJsonData} style={routeStyle} />}
+            {geoJsonData && <FitBounds layer={layer} />}
 
             {userLocation && <UserLocationMarker userLocation={userLocation} heading={heading} />}
           </MapContainer>

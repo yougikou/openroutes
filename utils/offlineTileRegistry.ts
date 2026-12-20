@@ -50,7 +50,7 @@ const normalizeTileUrls = (urls: string[]): string[] => {
     const identity = cacheIdentity(value);
     if (!identity || seen.has(identity)) continue;
     seen.add(identity);
-    normalized.push(value);
+    normalized.push(identity);
   }
 
   return normalized;
@@ -66,7 +66,7 @@ const readRegistry = async (): Promise<Registry | null> => {
 
     const registry: Registry = {};
     for (const [routeId, value] of Object.entries(parsed)) {
-      if (!Array.isArray(value) || value.some((url) => typeof url !== 'string')) return null;
+      if (!Array.isArray(value) || value.some((url) => typeof url !== 'string' || !cacheIdentity(url))) return null;
       registry[routeId] = normalizeTileUrls(value);
     }
     return registry;
@@ -83,40 +83,22 @@ const deleteUnreferencedTiles = async (
   tileUrls: string[],
   registryAfterWrite: Registry,
 ): Promise<OfflineTileRemovalResult> => {
-  const candidates = new Map<string, string>();
-  for (const url of tileUrls) {
-    const identity = cacheIdentity(url);
-    if (identity) candidates.set(identity, url);
-  }
-
-  const stillReferenced = new Set<string>();
+  // Both registry reads and replacements store canonical identities.
+  const deletable = new Set(tileUrls);
   for (const urls of Object.values(registryAfterWrite)) {
-    for (const url of urls) {
-      const identity = cacheIdentity(url);
-      if (identity) stillReferenced.add(identity);
-    }
+    for (const identity of urls) deletable.delete(identity);
   }
-
-  const deletable = [...candidates.entries()].filter(([identity]) => !stillReferenced.has(identity));
-  const retained = candidates.size - deletable.length;
-  if (deletable.length === 0 || Platform.OS !== 'web' || typeof caches === 'undefined') {
+  const retained = tileUrls.length - deletable.size;
+  if (deletable.size === 0 || Platform.OS !== 'web' || typeof caches === 'undefined') {
     return { deleted: 0, retained };
   }
 
   try {
     const cache = await caches.open(TILE_CACHE_NAME);
     let deleted = 0;
-    for (const [, url] of deletable) {
-      const canonical = new URL(url);
-      canonical.hostname = 'tile.openstreetmap.org';
-      const hosts = ['tile.openstreetmap.org', 'a.tile.openstreetmap.org', 'b.tile.openstreetmap.org', 'c.tile.openstreetmap.org'];
-      let removed = false;
-      for (const hostname of hosts) {
-        const variant = new URL(canonical);
-        variant.hostname = hostname;
-        removed = (await cache.delete(variant.toString(), { ignoreSearch: true })) || removed;
-      }
-      if (removed) deleted += 1;
+    for (const request of await cache.keys()) {
+      const identity = cacheIdentity(request.url);
+      if (identity && deletable.has(identity) && await cache.delete(request)) deleted += 1;
     }
     return { deleted, retained };
   } catch (error) {
