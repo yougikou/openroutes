@@ -1,11 +1,16 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { View, StyleSheet, Platform, Linking, Alert } from 'react-native';
-import { ActivityIndicator, FAB, Text, useTheme, Button } from 'react-native-paper';
+import { ActivityIndicator, FAB, Text, useTheme, Button, IconButton, Surface } from 'react-native-paper';
 import { useRouter } from 'expo-router';
 import * as Location from 'expo-location';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import i18n from '../i18n/i18n';
+import { radii, spacing } from '../designTokens';
 import { convertBlobUrlToRawUrl } from '../../utils/url';
 import { getOfflineRouteGeoJson } from '../../utils/offlineMapUtils';
 import { trackRouteOpen } from '../../utils/analytics';
+
+const LEAFLET_CSS_HREF = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
 
 // Only import Leaflet modules on Web to avoid Metro bundler issues on Native
 let MapContainer: any, TileLayer: any, GeoJSON: any, CircleMarker: any, Circle: any, Popup: any, Marker: any, useMap: any, L: any;
@@ -165,41 +170,80 @@ const UserLocationMarker = ({ userLocation, heading }: { userLocation: Location.
   );
 };
 
-const validPosition = (p: unknown) => Array.isArray(p) && p.length >= 2 &&
-  p.every(Number.isFinite) && Math.abs(p[0]) <= 180 && Math.abs(p[1]) <= 90;
+const cleanPosition = (position: unknown): [number, number] | null => {
+  if (!Array.isArray(position) || position.length < 2 ||
+      !Number.isFinite(position[0]) || !Number.isFinite(position[1]) ||
+      Math.abs(position[0]) > 180 || Math.abs(position[1]) > 90) return null;
+  return [position[0], position[1]];
+};
 
-const validLine = (line: unknown) => Array.isArray(line) && line.length >= 2 && line.every(validPosition);
-
-function validateRoute(data: any) {
-  let hasTrack = false;
-  function validGeometry(g: any): boolean {
-    const c = g?.coordinates;
-    switch (g?.type) {
-      case 'Point': return validPosition(c);
-      case 'MultiPoint': return Array.isArray(c) && c.length > 0 && c.every(validPosition);
-      case 'GeometryCollection':
-        return Array.isArray(g.geometries) && g.geometries.every(validGeometry);
-      case 'LineString':
-        if (!validLine(c)) return false;
-        hasTrack = true;
-        return true;
-      case 'MultiLineString':
-        if (!Array.isArray(c) || !c.length || !c.every(validLine)) return false;
-        hasTrack = true;
-        return true;
-      default: return false;
-    }
-  }
-  return data?.type === 'FeatureCollection' && Array.isArray(data.features) &&
-    data.features.every((f: any) => f?.type === 'Feature' && validGeometry(f.geometry)) && hasTrack;
+function cleanLine(coordinates: unknown): [number, number][] | null {
+  if (!Array.isArray(coordinates) || coordinates.length < 2) return null;
+  const positions = coordinates.map(cleanPosition);
+  if (positions.some(position => position === null)) return null;
+  return positions as [number, number][];
 }
 
-const FitBounds = ({ layer }: { layer: React.RefObject<any> }) => {
+function cleanGeometry(geometry: any, hasTrack: { value: boolean }): any | null {
+  if (!geometry || typeof geometry !== 'object') return null;
+  const coordinates = geometry.coordinates;
+  switch (geometry.type) {
+    case 'Point': {
+      const position = cleanPosition(coordinates);
+      return position ? { type: 'Point', coordinates: position } : null;
+    }
+    case 'MultiPoint': {
+      if (!Array.isArray(coordinates)) return null;
+      const positions = coordinates.map(cleanPosition).filter(Boolean);
+      return positions.length ? { type: 'MultiPoint', coordinates: positions } : null;
+    }
+    case 'LineString': {
+      const line = cleanLine(coordinates);
+      if (!line) return null;
+      hasTrack.value = true;
+      return { type: 'LineString', coordinates: line };
+    }
+    case 'MultiLineString': {
+      if (!Array.isArray(coordinates)) return null;
+      const lines = coordinates.map(cleanLine).filter(Boolean);
+      if (lines.length === 0) return null;
+      hasTrack.value = true;
+      return { type: 'MultiLineString', coordinates: lines };
+    }
+    case 'GeometryCollection': {
+      if (!Array.isArray(geometry.geometries)) return null;
+      const geometries = geometry.geometries
+        .map((child: any) => cleanGeometry(child, hasTrack))
+        .filter(Boolean);
+      return geometries.length ? { type: 'GeometryCollection', geometries } : null;
+    }
+    // Polygon helpers are not needed to draw the route and may be malformed in historical exports.
+    case 'Polygon':
+    case 'MultiPolygon':
+    default:
+      return null;
+  }
+}
+
+function cleanRoute(data: any) {
+  if (data?.type !== 'FeatureCollection' || !Array.isArray(data.features)) return null;
+  const hasTrack = { value: false };
+  const features = data.features.flatMap((feature: any) => {
+    if (feature?.type !== 'Feature') return [];
+    const geometry = cleanGeometry(feature.geometry, hasTrack);
+    return geometry ? [{ ...feature, geometry }] : [];
+  });
+  return hasTrack.value ? { ...data, features } : null;
+}
+
+const FitBounds = ({ layer, data, attempt }: { layer: React.RefObject<any>, data: any, attempt: number }) => {
   const map = useMap();
   useEffect(() => {
     const bounds = layer.current?.getBounds();
-    if (bounds?.isValid()) map.fitBounds(bounds, { padding: [50, 50], maxZoom: 18 });
-  }, [layer, map]);
+    if (bounds?.isValid()) {
+      map.fitBounds(bounds, { paddingTopLeft: [48, 96], paddingBottomRight: [48, 140], maxZoom: 18 });
+    }
+  }, [layer, map, data, attempt]);
   return null;
 };
 
@@ -213,12 +257,14 @@ interface MapScreenProps {
 
 const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, routeId }) => {
   const theme = useTheme();
+  const insets = useSafeAreaInsets();
   const router = useRouter();
   const [geoJsonData, setGeoJsonData] = useState<any>(null);
   const [userLocation, setUserLocation] = useState<Location.LocationObject | null>(null);
   const [heading, setHeading] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [isOfflineFallback, setIsOfflineFallback] = useState(false);
   const [mapInstance, setMapInstance] = useState<any>(null);
   const trackedRouteId = React.useRef<string | null>(null);
 
@@ -241,21 +287,26 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
 
   useEffect(() => {
     if (Platform.OS !== 'web') return;
-    const existing = document.querySelector<HTMLLinkElement>('#leaflet-css');
+    setCssFailed(false);
+    const existing = document.querySelector<HTMLLinkElement>(`link[href="${LEAFLET_CSS_HREF}"]`);
     const link = existing ?? document.createElement('link');
     const onError = () => {
       setCssFailed(true);
-      if (!existing) link.remove();
+      link.remove();
     };
+    const onLoad = () => setCssFailed(false);
     link.addEventListener('error', onError);
+    link.addEventListener('load', onLoad);
     if (!existing) {
-      link.id = 'leaflet-css';
       link.rel = 'stylesheet';
-      link.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
+      link.href = LEAFLET_CSS_HREF;
       document.head.appendChild(link);
     }
-    return () => link.removeEventListener('error', onError);
-  }, []);
+    return () => {
+      link.removeEventListener('error', onError);
+      link.removeEventListener('load', onLoad);
+    };
+  }, [attempt]);
 
   // Fetch GeoJSON
   useEffect(() => {
@@ -264,9 +315,12 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
       setLoading(true);
       setError(null);
       setGeoJsonData(null);
+      setIsOfflineFallback(false);
       const readLocal = () => getOfflineRouteGeoJson(Number(routeId));
       try {
+        let usedOfflineFallback = false;
         let data = source === 'offline' && routeId ? await readLocal() : null;
+        if (data) usedOfflineFallback = true;
         if (!data) {
           try {
             if (!url) throw new Error('Missing route URL');
@@ -277,14 +331,20 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
             if (!routeId || source === 'offline' || cancelled) throw err;
             data = await readLocal();
             if (!data) throw err;
+            usedOfflineFallback = true;
           }
         }
         if (cancelled) return;
-        if (validateRoute(data)) setGeoJsonData(data);
-        else setError('The route is empty or contains invalid track data.');
+        const cleanedData = cleanRoute(data);
+        if (cleanedData) {
+          setGeoJsonData(cleanedData);
+          setIsOfflineFallback(usedOfflineFallback);
+        } else {
+          setError(i18n.t('map_route_invalid', { defaultValue: 'No valid route track found.' }));
+        }
       } catch (err) {
         console.error(err);
-        if (!cancelled) setError('Failed to load route data');
+        if (!cancelled) setError(i18n.t('map_load_failed', { defaultValue: 'Failed to load route map.' }));
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -479,16 +539,22 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
   if (error) {
     return (
       <View style={[styles.center, { backgroundColor: theme.colors.background }]}>
-        <Text style={{ color: theme.colors.error }}>{error}</Text>
-        <Button mode="contained" onPress={() => retry()}>Retry</Button>
-        <FAB icon="arrow-left" style={styles.backFab} onPress={handleBack} label="Back" />
+        <Text style={[styles.errorText, { color: theme.colors.error }]}>{error}</Text>
+        <Button mode="contained" onPress={() => retry()}>{i18n.t('retry')}</Button>
+        {!standalone && (
+          <FAB
+            icon="arrow-left"
+            style={[styles.backFab, { top: 16 + insets.top, backgroundColor: theme.colors.surface }]}
+            onPress={handleBack}
+            label={i18n.t('back', { defaultValue: 'Back' })}
+          />
+        )}
       </View>
     );
   }
 
   return (
     <View style={styles.container}>
-       {cssFailed && <Text>Map styles could not load. Some controls may appear misplaced.</Text>}
        <View style={styles.mapContainer}>
           <MapContainer
             preferCanvas={true}
@@ -504,8 +570,20 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
               crossOrigin="anonymous"
             />
 
-            {geoJsonData && <GeoJSON ref={layer} key={url} data={geoJsonData} style={routeStyle} />}
-            {geoJsonData && <FitBounds layer={layer} />}
+            {geoJsonData && <GeoJSON
+              ref={layer}
+              key={`${routeId ?? ''}-${url ?? ''}-${attempt}`}
+              data={geoJsonData}
+              style={routeStyle}
+              pointToLayer={(_feature: any, latlng: any) => L.circleMarker(latlng, {
+                radius: 6,
+                color: theme.colors.primary,
+                fillColor: theme.colors.primary,
+                fillOpacity: 1,
+                weight: 2,
+              })}
+            />}
+            {geoJsonData && <FitBounds layer={layer} data={geoJsonData} attempt={attempt} />}
 
             {userLocation && <UserLocationMarker userLocation={userLocation} heading={heading} />}
           </MapContainer>
@@ -514,7 +592,7 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
        {!standalone && (
          <FAB
            icon="arrow-left"
-           style={[styles.backFab, { backgroundColor: theme.colors.surface }]}
+           style={[styles.backFab, { top: 16 + insets.top, backgroundColor: theme.colors.surface }]}
            onPress={handleBack}
            size="small"
          />
@@ -522,7 +600,7 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
 
        <FAB
          icon="crosshairs-gps"
-         style={[styles.locateFab, { backgroundColor: theme.colors.surface }]}
+         style={[styles.locateFab, { bottom: 80 + insets.bottom, backgroundColor: theme.colors.surface }]}
          onPress={handleLocateMe}
          accessibilityLabel="Locate Me"
          size="small"
@@ -531,15 +609,39 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
        {!standalone && (
          <FAB
            icon="open-in-new"
-           style={[styles.openFab, { backgroundColor: theme.colors.surface }]}
+         style={[styles.openFab, { bottom: 80 + insets.bottom, backgroundColor: theme.colors.surface }]}
            onPress={handleOpenInBrowser}
            size="small"
          />
        )}
 
-       <View style={[styles.titleContainer, { backgroundColor: theme.colors.surfaceVariant }, standalone ? { left: 16 } : undefined]}>
-          <Text variant="titleMedium" numberOfLines={1}>{title || 'Route Map'}</Text>
+       <View style={[styles.titleContainer, { top: 16 + insets.top, backgroundColor: theme.colors.surfaceVariant }, standalone ? { left: 16 } : undefined]}>
+          <Text variant="titleMedium" numberOfLines={1} style={{ color: theme.colors.onSurfaceVariant }}>{title || 'Route Map'}</Text>
        </View>
+
+       {(cssFailed || isOfflineFallback) && <View style={[
+         styles.statusStack,
+         { top: 64 + insets.top, left: standalone ? 16 : 70 },
+       ]}>
+         {cssFailed && <Surface style={[
+           styles.cssWarning,
+           { backgroundColor: theme.colors.errorContainer },
+         ]} elevation={2}>
+           <Text variant="bodySmall" style={[styles.cssWarningText, { color: theme.colors.onErrorContainer }]}>
+             {i18n.t('map_css_failed', { defaultValue: 'Map styles could not load.' })}
+           </Text>
+           <Button compact onPress={() => { setCssFailed(false); retry(); }}>{i18n.t('retry')}</Button>
+           <IconButton icon="close" size={18} onPress={() => setCssFailed(false)} />
+         </Surface>}
+         {isOfflineFallback && <Surface style={[
+           styles.offlineBadge,
+           { backgroundColor: theme.colors.secondaryContainer },
+         ]} elevation={1}>
+           <Text variant="labelSmall" style={{ color: theme.colors.onSecondaryContainer }}>
+             {i18n.t('map_offline_fallback', { defaultValue: 'Showing offline cached route.' })}
+           </Text>
+         </Surface>}
+       </View>}
     </View>
   );
 };
@@ -558,6 +660,12 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
+    paddingHorizontal: spacing.lg,
+    gap: spacing.md,
+  },
+  errorText: {
+    textAlign: 'center',
+    maxWidth: 420,
   },
   backFab: {
     position: 'absolute',
@@ -587,6 +695,30 @@ const styles = StyleSheet.create({
     zIndex: 999,
     opacity: 0.9,
     alignItems: 'center',
+    maxWidth: 480,
+  },
+  statusStack: {
+    position: 'absolute',
+    right: 16,
+    maxWidth: 480,
+    gap: spacing.sm,
+    zIndex: 1000,
+  },
+  cssWarning: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.sm,
+    borderRadius: radii.sm,
+  },
+  cssWarningText: {
+    flex: 1,
+  },
+  offlineBadge: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.sm,
+    borderRadius: radii.sm,
   }
 });
 

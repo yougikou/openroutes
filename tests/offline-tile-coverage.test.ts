@@ -65,3 +65,8 @@ test('invalid coordinates cannot create a segment', () => {
     assert.throws(() => tiles(line([[0, 0], p]), zoom), /usable LineString/);
   }
 });
+
+test('non-finite or null elevation values do not invalidate horizontal coordinates', () => {
+  const withElevation = line([[0, 0, Number.NaN], [0.01, 0, null] as any]);
+  assert.deepEqual(tiles(withElevation, zoom), tiles(line(path), zoom));
+});

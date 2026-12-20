@@ -176,7 +176,8 @@ function splitLine(
   if (!Array.isArray(coordinates)) return [];
   const points = coordinates
     .filter((position) => Array.isArray(position) && position.length >= 2 &&
-      position.every(Number.isFinite) && Math.abs(position[0]) <= 180 && Math.abs(position[1]) <= 90)
+      Number.isFinite(position[0]) && Number.isFinite(position[1]) &&
+      Math.abs(position[0]) <= 180 && Math.abs(position[1]) <= 90)
     .map((position) => [position[0], clampLatitude(position[1])] as Position);
   if (points.length < 2) return [];
 
