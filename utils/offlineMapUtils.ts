@@ -36,6 +36,7 @@ if (Platform.OS === 'web') {
 
 // Helper to get normalized Mercator Y coordinate (0 at top, 1 at bottom)
 const getNormalizedY = (lat: number) => {
+    lat = Math.max(-85.0511287798066, Math.min(85.0511287798066, lat));
     return (1 - Math.log(Math.tan(lat * Math.PI / 180) + 1 / Math.cos(lat * Math.PI / 180)) / Math.PI) / 2;
 }
 
@@ -45,6 +46,7 @@ const estimateFitZoom = (bounds: any): number => {
     const east = bounds.getEast();
     const west = bounds.getWest();
 
+    if (![north, south, east, west].every(Number.isFinite)) return 15;
     const screenWidth = 360;
     const screenHeight = 600;
 
@@ -57,10 +59,10 @@ const estimateFitZoom = (bounds: any): number => {
     const yFraction = Math.abs(ySouth - yNorth);
 
     // Avoid division by zero or infinites
-    if (xFraction === 0 || yFraction === 0) return 15;
+    if (xFraction === 0 && yFraction === 0) return 15;
 
-    const zoomX = Math.log2(screenWidth / (xFraction * 256));
-    const zoomY = Math.log2(screenHeight / (yFraction * 256));
+    const zoomX = xFraction === 0 ? 18 : Math.log2(screenWidth / (xFraction * 256));
+    const zoomY = yFraction === 0 ? 18 : Math.log2(screenHeight / (yFraction * 256));
 
     const zoom = Math.min(zoomX, zoomY);
     // Clamp to [0, 18] and floor
@@ -127,7 +129,8 @@ const getTileCacheExpiry = (response: Response): number => {
 
     const responseDate = Date.parse(response.headers.get('date') || '');
     const cacheBase = Number.isFinite(responseDate) ? responseDate : Date.now();
-    const ageSeconds = Number(response.headers.get('age') || 0);
+    const age = Number(response.headers.get('age'));
+    const ageSeconds = Number.isFinite(age) && age >= 0 ? age : 0;
     const maxAge = cacheControl.match(/(?:^|,)\s*(?:s-maxage|max-age)=(\d+)/i);
     if (maxAge) return cacheBase + Math.max(0, Number(maxAge[1]) - ageSeconds) * 1000;
 
@@ -245,8 +248,8 @@ export const saveOfflineMap = async (
             tileCount: cachedTileUrls.length,
             size: totalSize
         };
-        await AsyncStorage.setItem(OFFLINE_MAPS_KEY, JSON.stringify([newMap, ...filtered]));
         await replaceOfflineTileRefs(route.number, cachedTileUrls);
+        await AsyncStorage.setItem(OFFLINE_MAPS_KEY, JSON.stringify([newMap, ...filtered]));
         console.log('Metadata saved');
 
     } catch (error) {
