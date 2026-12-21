@@ -282,6 +282,7 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
 
   const layer = React.useRef<any>(null);
   const [attempt, retry] = React.useReducer(count => count + 1, 0);
+  const [cssAttempt, retryCss] = React.useReducer(count => count + 1, 0);
   const [cssFailed, setCssFailed] = useState(false);
   const routeStyle = React.useMemo(() => ({ color: theme.colors.primary, weight: 4 }), [theme.colors.primary]);
 
@@ -306,7 +307,7 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
       link.removeEventListener('error', onError);
       link.removeEventListener('load', onLoad);
     };
-  }, [attempt]);
+  }, [cssAttempt]);
 
   // Fetch GeoJSON
   useEffect(() => {
@@ -630,7 +631,7 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
            <Text variant="bodySmall" style={[styles.cssWarningText, { color: theme.colors.onErrorContainer }]}>
              {i18n.t('map_css_failed', { defaultValue: 'Map styles could not load.' })}
            </Text>
-           <Button compact textColor={theme.colors.onErrorContainer} onPress={() => { setCssFailed(false); retry(); }}>{i18n.t('retry')}</Button>
+           <Button compact textColor={theme.colors.onErrorContainer} onPress={() => { setCssFailed(false); retryCss(); }}>{i18n.t('retry')}</Button>
            <IconButton icon="close" size={18} iconColor={theme.colors.onErrorContainer} accessibilityLabel={i18n.t('close', { defaultValue: 'Close' })} onPress={() => setCssFailed(false)} />
          </Surface>}
          {isOfflineFallback && <Surface style={[

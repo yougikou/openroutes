@@ -87,6 +87,7 @@ export default function ShareScreen() {
 
   const [editDraft, setEditDraft] = useState<RouteData | null>(null);
   const [discardDialogVisible, setDiscardDialogVisible] = useState(false);
+  const isFabDisabled = isProcessing || (Boolean(githubToken) && (!routeData.type || !routeData.difficulty));
 
 
   const updateRouteData = <K extends keyof RouteData>(key: K, value: RouteData[K]) => {
@@ -551,13 +552,13 @@ export default function ShareScreen() {
                     </View>
                   ) : routeData.fileInfo ? (
                     <View style={{ alignItems: 'center' }}>
-                      <IconButton icon="file-check" size={40} iconColor={theme.colors.primary} />
+                      <IconButton icon="file-check" size={40} iconColor={theme.colors.primary} style={{ margin: 0 }} />
                       <Text variant="bodyMedium" numberOfLines={1} style={{ fontWeight: 'bold', marginTop: 4 }}>{routeData.originFileName}</Text>
                       <Text variant="bodySmall" style={{ color: theme.colors.secondary }}>{i18n.t('share_file_ready')}</Text>
                     </View>
                   ) : (
                     <View style={{ alignItems: 'center' }}>
-                      <IconButton icon="file-upload-outline" size={40} iconColor={theme.colors.outline} />
+                      <IconButton icon="file-upload-outline" size={40} iconColor={theme.colors.outline} style={{ margin: 0 }} />
                       <Text variant="bodyMedium" style={{ color: theme.colors.outline, textAlign: 'center' }}>{i18n.t('share_upload_file')}</Text>
                     </View>
                   )}
@@ -645,9 +646,9 @@ export default function ShareScreen() {
           <FAB
             icon="send"
             label={githubToken ? i18n.t('share_submit') : i18n.t('share_connect_to_submit')}
-            style={[styles.fab, { backgroundColor: theme.colors.primary }]}
-            color={theme.colors.onPrimary}
-            disabled={isProcessing || !routeData.type || !routeData.difficulty}
+            style={[styles.fab, { backgroundColor: isFabDisabled ? theme.colors.surfaceDisabled : theme.colors.primary }]}
+            color={isFabDisabled ? theme.colors.onSurfaceDisabled : theme.colors.onPrimary}
+            disabled={isFabDisabled}
             onPress={() => githubToken ? requestSubmit() : router.push('/app/setting')}
           />
         </View>
@@ -699,12 +700,15 @@ const styles = StyleSheet.create({
   uploadButton: {
     flex: 1,
     aspectRatio: 1.5,
+    minHeight: 136,
   },
   uploadPlaceholder: {
     borderWidth: 1,
     borderRadius: 12,
     borderStyle: 'dashed',
     flex: 1,
+    paddingHorizontal: 8,
+    paddingVertical: 10,
     justifyContent: 'center',
     alignItems: 'center',
     overflow: 'hidden',
