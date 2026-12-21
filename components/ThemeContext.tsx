@@ -16,6 +16,8 @@ const ThemeContext = createContext<ThemeContextValue | undefined>(undefined);
 export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
   const systemScheme = useColorScheme();
   const [preference, setPreferenceState] = useState<ThemePreference>('system');
+  const [hasMounted, setHasMounted] = useState(false);
+  useEffect(() => { setHasMounted(true); }, []);
   useEffect(() => {
     AsyncStorage.getItem('user-theme').then((saved) => {
       if (saved === 'system' || saved === 'light' || saved === 'dark') setPreferenceState(saved);
@@ -26,7 +28,7 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
     try { await AsyncStorage.setItem('user-theme', value); }
     catch (error) { console.warn('Could not save theme preference', error); }
   };
-  const isDark = preference === 'dark' || (preference === 'system' && systemScheme === 'dark');
+  const isDark = preference === 'dark' || (preference === 'system' && (Platform.OS !== 'web' || hasMounted) && systemScheme === 'dark');
   const activeTheme = getAppTheme(isDark);
   useEffect(() => {
     if (Platform.OS === 'web' && typeof document !== 'undefined') {

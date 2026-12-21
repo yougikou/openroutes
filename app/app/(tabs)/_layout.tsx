@@ -11,7 +11,9 @@ export default function TabLayout() {
   const { locale } = useLanguage();
   const theme = useTheme();
   const { width } = useWindowDimensions();
-  const isWide = width >= 1100;
+  const [hasMounted, setHasMounted] = useState(false);
+  useEffect(() => { setHasMounted(true); }, []);
+  const isWide = (Platform.OS !== 'web' || hasMounted) && width >= 1100;
   const [isRailCollapsed, setIsRailCollapsed] = useState(false);
   const railWidth = isWide ? (isRailCollapsed ? 64 : 156) : undefined;
 

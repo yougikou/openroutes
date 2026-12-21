@@ -2,8 +2,8 @@ import React, { createContext, useState, useEffect, useContext } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import { usePathname } from 'expo-router';
-import i18n from './i18n';
-import { SupportedLocale } from './supportedLanguages';
+import i18n, { detectWebLocale } from './i18n';
+import { translations, type SupportedLocale } from './supportedLanguages';
 
 type LanguageContextType = {
   locale: SupportedLocale;
@@ -20,9 +20,14 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const loadLanguage = async () => {
       try {
         const savedLocale = await AsyncStorage.getItem('user-language');
-        if (savedLocale) {
-          i18n.locale = savedLocale;
-          setLocale(savedLocale as SupportedLocale);
+        const nextLocale = savedLocale && savedLocale in translations
+          ? savedLocale as SupportedLocale
+          : Platform.OS === 'web'
+            ? detectWebLocale()
+            : undefined;
+        if (nextLocale && nextLocale !== locale) {
+          i18n.locale = nextLocale;
+          setLocale(nextLocale);
         }
       } catch (e) {
         console.error('Failed to load language', e);
