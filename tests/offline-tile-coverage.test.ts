@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { FeatureCollection, Geometry } from 'geojson';
 // @ts-expect-error TS5097: Node needs the explicit extension for native TypeScript tests.
-import { getCorridorTileUrls as tiles, tileBoundsLatLng, tileCacheKey } from '../utils/offlineTileCoverage.ts';
+import { findNearestMissingTile, getCorridorTileUrls as tiles, pickNextIncompleteLevel, summarizeOfflineLevels, tileBoundsLatLng, tileCacheKey } from '../utils/offlineTileCoverage.ts';
 
 const route = (geometry: Geometry): FeatureCollection => ({
   type: 'FeatureCollection', features: [{ type: 'Feature', properties: {}, geometry }],
@@ -95,4 +95,51 @@ test('tileBoundsLatLng protects tile matrix boundaries and rejects invalid zoom'
 
 test('tileCacheKey uses the zoom, x, y path format', () => {
   assert.equal(tileCacheKey(15, 16384, 10892), '15/16384/10892');
+});
+
+test('summarizeOfflineLevels orders levels and counts cached, remaining, percent, and completion', () => {
+  const plan = [
+    { x: 1, y: 1, z: 14, url: '' },
+    { x: 2, y: 1, z: 14, url: '' },
+    { x: 1, y: 1, z: 16, url: '' },
+  ];
+  const summary = summarizeOfflineLevels(plan, new Set([tileCacheKey(14, 1, 1)]));
+  assert.deepEqual(summary, [
+    { zoom: 14, total: 2, cached: 1, remaining: 1, percent: 50, complete: false },
+    { zoom: 15, total: 0, cached: 0, remaining: 0, percent: 100, complete: true },
+    { zoom: 16, total: 1, cached: 0, remaining: 1, percent: 0, complete: false },
+  ]);
+});
+
+test('findNearestMissingTile picks the nearest missing tile by normal distance', () => {
+  const localTiles = [
+    { x: 120, y: 128, z: 8, url: 'near' },
+    { x: 130, y: 128, z: 8, url: 'far' },
+  ];
+  const [[south, west], [north, east]] = tileBoundsLatLng(120, 128, 8);
+  assert.equal(findNearestMissingTile(localTiles, new Set(), 8, (south + north) / 2, (west + east) / 2)?.url, 'near');
+});
+
+test('findNearestMissingTile wraps distance at the antimeridian and returns null when complete', () => {
+  const tilesAtZoom = [
+    { x: 0, y: 128, z: 8, url: 'west' },
+    { x: 255, y: 128, z: 8, url: 'east' },
+    { x: 80, y: 128, z: 8, url: 'far' },
+  ];
+  assert.equal(findNearestMissingTile(tilesAtZoom, new Set(), 8, 0, 179.9)?.url, 'east');
+  assert.equal(findNearestMissingTile(tilesAtZoom, new Set(), 8, 0, -179.9)?.url, 'west');
+  const closerCached = new Set([tileCacheKey(8, 255, 128)]);
+  assert.equal(findNearestMissingTile(tilesAtZoom, closerCached, 8, 0, 179.9)?.url, 'west');
+  assert.equal(findNearestMissingTile(tilesAtZoom, new Set(tilesAtZoom.map(tile => tileCacheKey(tile.z, tile.x, tile.y))), 8, 0, 0), null);
+});
+
+test('pickNextIncompleteLevel stays on current zoom, then chooses the lowest remaining level', () => {
+  const levels = summarizeOfflineLevels([
+    { x: 1, y: 1, z: 13, url: '' },
+    { x: 1, y: 1, z: 14, url: '' },
+    { x: 2, y: 1, z: 14, url: '' },
+  ], new Set([tileCacheKey(13, 1, 1)]));
+  assert.equal(pickNextIncompleteLevel(levels, 14)?.zoom, 14);
+  assert.equal(pickNextIncompleteLevel(levels, 13)?.zoom, 14);
+  assert.equal(pickNextIncompleteLevel(levels.map(level => ({ ...level, cached: level.total, remaining: 0, percent: 100, complete: true })), 13), null);
 });

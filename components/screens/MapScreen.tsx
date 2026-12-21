@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { View, StyleSheet, Platform, Linking, Alert } from 'react-native';
+import { View, StyleSheet, Platform, Linking, Alert, ScrollView } from 'react-native';
 import { ActivityIndicator, FAB, Text, useTheme, Button, IconButton, Surface, Dialog, Portal, ProgressBar, Snackbar, TextInput, Chip } from 'react-native-paper';
 import { useRouter } from 'expo-router';
 import * as Location from 'expo-location';
@@ -8,8 +8,8 @@ import i18n from '../i18n/i18n';
 import { radii, spacing } from '../designTokens';
 import { convertBlobUrlToRawUrl } from '../../utils/url';
 import { computeOfflineTilesForRoute, getOfflineRouteGeoJson, inspectCachedTiles, saveOfflineMap } from '../../utils/offlineMapUtils';
-import { tileBoundsLatLng, tileCacheKey } from '../../utils/offlineTileCoverage';
-import type { OfflineTile } from '../../utils/offlineTileCoverage';
+import { findNearestMissingTile, pickNextIncompleteLevel, summarizeOfflineLevels, tileBoundsLatLng, tileCacheKey } from '../../utils/offlineTileCoverage';
+import type { OfflineLevelProgress, OfflineTile } from '../../utils/offlineTileCoverage';
 import { getCachedRouteDetail, cacheRouteDetail } from '../../utils/RouteCache';
 import { fetchIssueById } from '../apis/GitHubAPI';
 import { readData } from '../apis/StorageAPI';
@@ -273,11 +273,14 @@ const CaptureMapEvents = ({ onZoomChange, onViewBoundsChange, onInspect }: {
   useEffect(() => {
     let quickTimer: ReturnType<typeof setTimeout> | null = null;
     let settleTimer: ReturnType<typeof setTimeout> | null = null;
+    let longSettleTimer: ReturnType<typeof setTimeout> | null = null;
     const scheduleInspection = () => {
       if (quickTimer) clearTimeout(quickTimer);
       if (settleTimer) clearTimeout(settleTimer);
+      if (longSettleTimer) clearTimeout(longSettleTimer);
       quickTimer = setTimeout(onInspect, 300);
       settleTimer = setTimeout(onInspect, 900);
+      longSettleTimer = setTimeout(onInspect, 2000);
     };
     const updateView = () => {
       onZoomChange(Math.round(map.getZoom()));
@@ -305,6 +308,7 @@ const CaptureMapEvents = ({ onZoomChange, onViewBoundsChange, onInspect }: {
       tileLayers.forEach(layer => layer.off('tileload', scheduleInspection));
       if (quickTimer) clearTimeout(quickTimer);
       if (settleTimer) clearTimeout(settleTimer);
+      if (longSettleTimer) clearTimeout(longSettleTimer);
     };
   }, [map, onZoomChange, onViewBoundsChange, onInspect]);
   return null;
@@ -361,6 +365,8 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
   const [cachedKeys, setCachedKeys] = useState<Set<string>>(new Set());
   const [currentZoom, setCurrentZoom] = useState(0);
   const [viewBounds, setViewBounds] = useState<CaptureViewBounds | null>(null);
+  const [captureHudExpanded, setCaptureHudExpanded] = useState(true);
+  const [serviceWorkerReady, setServiceWorkerReady] = useState(false);
   const [captureHudHeight, setCaptureHudHeight] = useState(0);
   const [saveDialogVisible, setSaveDialogVisible] = useState(false);
   const [saveTitle, setSaveTitle] = useState('');
@@ -510,6 +516,35 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
     }
   }, [capturePlan]);
 
+  useEffect(() => {
+    if (!captureActive || Platform.OS !== 'web' || typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
+      setServiceWorkerReady(false);
+      return;
+    }
+    const updateController = () => setServiceWorkerReady(!!navigator.serviceWorker.controller);
+    updateController();
+    navigator.serviceWorker.addEventListener('controllerchange', updateController);
+    return () => navigator.serviceWorker.removeEventListener('controllerchange', updateController);
+  }, [captureActive]);
+
+  useEffect(() => {
+    if (!captureActive || Platform.OS !== 'web' || typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    const onServiceWorkerMessage = (event: MessageEvent) => {
+      if (event.data?.type !== 'OPENROUTES_TILE_CACHED') return;
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        debounceTimer = null;
+        void handleCaptureInspect();
+      }, 180);
+    };
+    navigator.serviceWorker.addEventListener('message', onServiceWorkerMessage);
+    return () => {
+      navigator.serviceWorker.removeEventListener('message', onServiceWorkerMessage);
+      if (debounceTimer) clearTimeout(debounceTimer);
+    };
+  }, [captureActive, handleCaptureInspect]);
+
   const openSaveDialog = () => {
     setSaveTitle(formatDefaultOfflineTitle(title || i18n.t('route_label')));
     setSaveDialogVisible(true);
@@ -564,47 +599,44 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
 
   const captureStats = React.useMemo(() => {
     if (!capturePlan) return null;
-    const groups = new Map<number, OfflineTile[]>();
-    for (const tile of capturePlan.tiles) {
-      const group = groups.get(tile.z) ?? [];
-      group.push(tile);
-      groups.set(tile.z, group);
-    }
+    const levels = summarizeOfflineLevels(capturePlan.tiles, cachedKeys);
     const total = capturePlan.tiles.length;
     const cached = capturePlan.tiles.reduce((count, tile) =>
       count + (cachedKeys.has(tileCacheKey(tile.z, tile.x, tile.y)) ? 1 : 0), 0);
     const percent = total === 0 ? 100 : Math.min(100, Math.floor(cached * 100 / total));
     const currentZoomInRange = currentZoom >= capturePlan.minZoom && currentZoom <= capturePlan.maxZoom;
-    const currentTiles = groups.get(currentZoom) ?? [];
-    const currentMissing = currentTiles.filter(tile => !cachedKeys.has(tileCacheKey(tile.z, tile.x, tile.y))).length;
-    const missingLevels = [...groups.entries()]
-      .map(([zoom, tiles]) => ({
-        zoom,
-        remaining: tiles.filter(tile => !cachedKeys.has(tileCacheKey(tile.z, tile.x, tile.y))).length,
-      }))
-      .filter(level => level.remaining > 0)
-      .sort((left, right) => Math.abs(left.zoom - currentZoom) - Math.abs(right.zoom - currentZoom));
-    const nearestMissingLevel = missingLevels[0];
+    const currentLevel = levels.find(level => level.zoom === currentZoom) ?? null;
+    const nextLevel = pickNextIncompleteLevel(levels, currentZoom);
+    const currentMissing = currentLevel?.remaining ?? 0;
+    const currentTiles = capturePlan.tiles.filter(tile => tile.z === currentZoom);
     const visibleTiles = currentZoomInRange
       ? currentTiles.filter(tile => tileIntersectsView(
         captureTileBounds.get(tileCacheKey(tile.z, tile.x, tile.y))!, viewBounds,
       ))
       : [];
-    const hint = percent >= 100
-      ? i18n.t('offline_hint_complete')
-      : currentMissing > 0
-        ? i18n.t('offline_hint_pan')
-        : nearestMissingLevel && !currentZoomInRange
-          ? i18n.t('offline_hint_zoom_outside', { current: currentZoom, zoom: nearestMissingLevel.zoom, count: nearestMissingLevel.remaining })
-          : nearestMissingLevel
-            ? i18n.t('offline_hint_zoom', { zoom: nearestMissingLevel.zoom, count: nearestMissingLevel.remaining })
-          : i18n.t('offline_hint_complete');
-    return { total, cached, percent, visibleTiles, hint };
+    const visibleMissing = visibleTiles.filter(tile => !cachedKeys.has(tileCacheKey(tile.z, tile.x, tile.y))).length;
+    return { total, cached, percent, visibleTiles, visibleMissing, currentMissing, currentLevel, nextLevel, levels };
   }, [capturePlan, captureTileBounds, cachedKeys, currentZoom, viewBounds]);
 
   const captureSaveBottom = Math.max(24, insets.bottom + 16);
   const captureFabBottom = captureSaveBottom + 68;
   const captureSnackbarBottom = captureFabBottom + 48 + spacing.sm;
+  const tileCenter = useCallback((tile: OfflineTile): [number, number] => {
+    const [[south, west], [north, east]] = tileBoundsLatLng(tile.x, tile.y, tile.z);
+    return [(south + north) / 2, (west + east) / 2];
+  }, []);
+  const moveToLevel = useCallback((level: OfflineLevelProgress, keepZoom = false) => {
+    if (!mapInstance || !capturePlan) return;
+    const center = mapInstance.getCenter();
+    const missing = findNearestMissingTile(capturePlan.tiles, cachedKeys, level.zoom, center.lat, center.lng);
+    if (missing) {
+      const location = tileCenter(missing);
+      if (keepZoom) mapInstance.panTo(location);
+      else mapInstance.setView(location, level.zoom);
+    } else if (!keepZoom) {
+      mapInstance.setZoom(level.zoom);
+    }
+  }, [mapInstance, capturePlan, cachedKeys, tileCenter]);
 
   // Track User Location (Background/Auto)
   useEffect(() => {
@@ -813,6 +845,8 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
             preferCanvas={true}
             center={[0, 0]}
             zoom={2}
+            minZoom={1}
+            maxZoom={18}
             style={{ width: '100%', height: '100%' }}
             zoomControl={false}
             ref={setMapInstance}
@@ -878,6 +912,27 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
          size="small"
        />
 
+       {captureActive && <View style={[styles.captureZoomControls, { bottom: captureFabBottom + 48 }]}>
+         <IconButton
+           icon="plus"
+           size={18}
+           mode="contained-tonal"
+           disabled={!mapInstance || currentZoom >= 18}
+           style={[styles.captureZoomButton, { backgroundColor: theme.colors.surface }]}
+           accessibilityLabel={i18n.t('offline_zoom_in_accessibility')}
+           onPress={() => mapInstance?.zoomIn(1)}
+         />
+         <IconButton
+           icon="minus"
+           size={18}
+           mode="contained-tonal"
+           disabled={!mapInstance || currentZoom <= 1}
+           style={[styles.captureZoomButton, { backgroundColor: theme.colors.surface }]}
+           accessibilityLabel={i18n.t('offline_zoom_out_accessibility')}
+           onPress={() => mapInstance?.zoomOut(1)}
+         />
+       </View>}
+
        {!standalone && (
          <FAB
            icon="open-in-new"
@@ -902,25 +957,81 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
          >
             <View style={styles.captureHudTopRow}>
               <Text variant="titleSmall" numberOfLines={1} style={[styles.captureHudTitle, { color: theme.colors.onSurface }]}>{title || i18n.t('route_label')}</Text>
+              <IconButton icon={captureHudExpanded ? 'chevron-up' : 'chevron-down'} size={20} style={styles.captureHudToggle} accessibilityLabel={i18n.t(captureHudExpanded ? 'offline_hud_collapse' : 'offline_hud_expand')} onPress={() => setCaptureHudExpanded(value => !value)} />
               <IconButton icon="refresh" size={20} style={styles.captureRefresh} disabled={!capturePlan} accessibilityLabel={i18n.t('offline_checking_cache')} onPress={() => void handleCaptureInspect()} />
             </View>
-            <View style={styles.captureZoomRow}>
+            {captureHudExpanded && <View style={styles.captureZoomRow}>
               <Chip compact selected={targetMaxZoom === 15} disabled={!capturePlan} showSelectedCheck={false} onPress={() => setTargetMaxZoom(15)} style={[styles.zoomChip, { backgroundColor: targetMaxZoom === 15 ? theme.colors.primaryContainer : theme.colors.surfaceVariant, borderColor: targetMaxZoom === 15 ? theme.colors.primary : theme.colors.outlineVariant }]} textStyle={[styles.zoomChipText, { color: targetMaxZoom === 15 ? theme.colors.onPrimaryContainer : theme.colors.onSurfaceVariant, fontWeight: targetMaxZoom === 15 ? '700' : '500' }]}>{i18n.t('offline_zoom_standard')}</Chip>
               <Chip compact selected={targetMaxZoom === 16} disabled={!capturePlan} showSelectedCheck={false} onPress={() => setTargetMaxZoom(16)} style={[styles.zoomChip, { backgroundColor: targetMaxZoom === 16 ? theme.colors.primaryContainer : theme.colors.surfaceVariant, borderColor: targetMaxZoom === 16 ? theme.colors.primary : theme.colors.outlineVariant }]} textStyle={[styles.zoomChipText, { color: targetMaxZoom === 16 ? theme.colors.onPrimaryContainer : theme.colors.onSurfaceVariant, fontWeight: targetMaxZoom === 16 ? '700' : '500' }]}>{i18n.t('offline_zoom_detail')}</Chip>
+              {capturePlan && <Surface style={[styles.currentZoomBadge, { backgroundColor: theme.colors.secondaryContainer }]}>
+                <Text variant="labelSmall" style={{ color: theme.colors.onSecondaryContainer }}>{i18n.t('offline_active_range', { min: capturePlan.minZoom, max: capturePlan.maxZoom })}</Text>
+              </Surface>}
               <Surface style={[styles.currentZoomBadge, { backgroundColor: theme.colors.secondaryContainer }]}>
                 <Text variant="labelSmall" style={{ color: theme.colors.onSecondaryContainer }}>{i18n.t('offline_current_zoom', { zoom: currentZoom })}</Text>
               </Surface>
-            </View>
-            {captureStats ? <>
+              {capturePlan && capturePlan.maxZoom < targetMaxZoom && <Surface style={[styles.cappedBadge, { backgroundColor: theme.colors.errorContainer }]}>
+                <Text variant="labelSmall" style={{ color: theme.colors.onErrorContainer }}>{i18n.t('offline_plan_capped', { zoom: capturePlan.maxZoom })}</Text>
+              </Surface>}
+            </View>}
+            {captureStats && <>
               <View style={styles.captureProgressRow}>
-                <Text variant="titleMedium" style={[styles.capturePercent, { color: theme.colors.onPrimaryContainer }]}>{captureStats.percent}%</Text>
+                <Text variant="titleMedium" style={[styles.capturePercent, { color: theme.colors.primary }]}>{captureStats.percent}%</Text>
                 <View style={[styles.captureProgressTrack, { backgroundColor: theme.colors.surfaceVariant }]}>
                   <ProgressBar progress={captureStats.percent / 100} color={theme.colors.primary} style={styles.captureProgressBar} />
                 </View>
                 <Text variant="bodySmall" numberOfLines={1} style={[styles.captureCount, { color: theme.colors.onSurfaceVariant }]}>{captureStats.cached} / {captureStats.total}</Text>
               </View>
-              <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>{captureStats.hint}</Text>
-            </> : <Text variant="bodySmall" style={{ color: theme.colors.error }}>{captureError || i18n.t('map_route_invalid')}</Text>}
+              {captureHudExpanded && <View style={styles.captureLegendRow}>
+                <View style={styles.captureLegendItem}><View style={styles.missingLegendSwatch} /><Text variant="labelSmall" style={{ color: theme.colors.onSurfaceVariant }}>{i18n.t('offline_legend_missing')}</Text></View>
+                <View style={styles.captureLegendItem}><View style={[styles.cachedLegendSwatch, { backgroundColor: theme.colors.primary }]} /><Text variant="labelSmall" style={{ color: theme.colors.onSurfaceVariant }}>{i18n.t('offline_legend_cached')}</Text></View>
+              </View>}
+              {captureHudExpanded && <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.captureLevelsRow}>
+                {captureStats.levels.map(level => {
+                  const selected = level.zoom === currentZoom;
+                  const labelKey = level.complete ? 'offline_level_complete' : selected ? 'offline_level_current' : 'offline_level_incomplete';
+                  return <Chip
+                    key={level.zoom}
+                    compact
+                    selected={level.complete}
+                    showSelectedCheck={false}
+                    onPress={() => moveToLevel(level)}
+                    style={[styles.levelChip, {
+                      backgroundColor: level.complete ? theme.colors.primaryContainer : theme.colors.surfaceVariant,
+                      borderColor: selected && !level.complete ? theme.colors.primary : level.complete ? theme.colors.primaryContainer : theme.colors.tertiary,
+                    }]}
+                    textStyle={{ color: level.complete ? theme.colors.onPrimaryContainer : theme.colors.onSurfaceVariant, fontWeight: selected ? '700' : '500', fontSize: 11 }}
+                  >{i18n.t(labelKey, { zoom: level.zoom, cached: level.cached, total: level.total })}</Chip>;
+                })}
+              </ScrollView>}
+              {!serviceWorkerReady ? <Surface style={[styles.captureStatusCard, { backgroundColor: theme.colors.errorContainer }]}>
+                <Text variant="bodySmall" style={[styles.captureStatusText, { color: theme.colors.onErrorContainer }]}>{i18n.t('offline_sw_not_ready')}</Text>
+                <Button compact mode="outlined" textColor={theme.colors.onErrorContainer} onPress={() => window.location.reload()}>{i18n.t('offline_reload_enable_cache')}</Button>
+              </Surface> : captureStats.percent >= 100 ? <Surface style={[styles.captureStatusCard, { backgroundColor: theme.colors.primaryContainer }]}>
+                <Text variant="bodySmall" style={[styles.captureStatusText, { color: theme.colors.onPrimaryContainer }]}>{i18n.t('offline_all_cached_levels', { min: capturePlan?.minZoom, max: capturePlan?.maxZoom })}</Text>
+              </Surface> : currentZoom > (capturePlan?.maxZoom ?? 0) ? <View style={styles.captureStatusBlock}>
+                <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>{currentZoom === 16 && targetMaxZoom === 15 && capturePlan?.maxZoom === 15
+                  ? i18n.t('offline_zoom_outside_plan', { current: currentZoom, max: capturePlan.maxZoom })
+                  : i18n.t('offline_zoom_exceeds_plan', { current: currentZoom, max: capturePlan?.maxZoom })}</Text>
+                <View style={styles.captureActionRow}>
+                  {currentZoom === 16 && targetMaxZoom === 15 && capturePlan?.maxZoom === 15 && <Button compact mode="contained" onPress={() => setTargetMaxZoom(16)}>{i18n.t('offline_enable_detail')}</Button>}
+                  {captureStats.nextLevel && <Button compact mode="outlined" onPress={() => moveToLevel(captureStats.nextLevel!)}>{i18n.t('offline_return_zoom', { zoom: captureStats.nextLevel.zoom })}</Button>}
+                </View>
+              </View> : currentZoom < (capturePlan?.minZoom ?? 0) ? <View style={styles.captureStatusBlock}>
+                <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>{i18n.t('offline_zoom_below_plan', { current: currentZoom, min: capturePlan?.minZoom, max: capturePlan?.maxZoom })}</Text>
+                {captureStats.nextLevel && <Button compact mode="contained" onPress={() => moveToLevel(captureStats.nextLevel!)}>{i18n.t('offline_zoom_to', { zoom: captureStats.nextLevel.zoom })}</Button>}
+              </View> : captureStats.currentMissing > 0 ? captureStats.visibleMissing < captureStats.currentMissing ? <View style={styles.captureStatusBlock}>
+                <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>{i18n.t('offline_hint_pan')}</Text>
+                <Button compact mode="contained" onPress={() => {
+                  const center = mapInstance?.getCenter();
+                  const tile = center && capturePlan ? findNearestMissingTile(capturePlan.tiles, cachedKeys, currentZoom, center.lat, center.lng) : null;
+                  if (tile && mapInstance) mapInstance.panTo(tileCenter(tile));
+                }}>{i18n.t('offline_pan_to_missing', { zoom: currentZoom, count: captureStats.currentMissing })}</Button>
+              </View> : <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>{i18n.t('offline_wait_for_tiles', { zoom: currentZoom })}</Text> : <View style={styles.captureStatusBlock}>
+                <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>{i18n.t('offline_level_complete_continue', { zoom: currentZoom })}</Text>
+                {captureStats.nextLevel && <Button compact mode="contained" onPress={() => moveToLevel(captureStats.nextLevel!)}>{i18n.t('offline_next_level', { zoom: captureStats.nextLevel.zoom, count: captureStats.nextLevel.remaining })}</Button>}
+              </View>}
+            </>}
+            {!captureStats && <Text variant="bodySmall" style={{ color: theme.colors.error }}>{captureError || i18n.t('map_route_invalid')}</Text>}
          </Surface>
        </View>}
 
@@ -1032,6 +1143,19 @@ const styles = StyleSheet.create({
     left: 16,
     zIndex: 10000,
   },
+  captureZoomControls: {
+    position: 'absolute',
+    right: 16,
+    alignItems: 'center',
+    gap: 2,
+    zIndex: 1000,
+  },
+  captureZoomButton: {
+    margin: 0,
+    width: 40,
+    height: 40,
+    elevation: 3,
+  },
   titleContainer: {
     position: 'absolute',
     top: 16,
@@ -1069,13 +1193,15 @@ const styles = StyleSheet.create({
   },
   captureHudTopRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     alignItems: 'center',
-    gap: 6,
+    gap: 2,
   },
   captureHudTitle: {
     flex: 1,
-    minWidth: 120,
+    minWidth: 0,
+  },
+  captureHudToggle: {
+    margin: 0,
   },
   captureZoomRow: {
     flexDirection: 'row',
@@ -1095,6 +1221,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 7,
     borderRadius: 18,
+  },
+  cappedBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    borderRadius: 14,
   },
   captureRefresh: {
     margin: 0,
@@ -1118,6 +1249,62 @@ const styles = StyleSheet.create({
   },
   captureCount: {
     flexShrink: 0,
+  },
+  captureLegendRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingLeft: 2,
+  },
+  captureLegendItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  missingLegendSwatch: {
+    width: 13,
+    height: 9,
+    borderWidth: 1.5,
+    borderColor: '#D97706',
+    borderStyle: 'dashed',
+    backgroundColor: '#FDE68A',
+  },
+  cachedLegendSwatch: {
+    width: 13,
+    height: 9,
+    borderRadius: 2,
+  },
+  captureLevelsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingRight: 2,
+  },
+  levelChip: {
+    marginHorizontal: 0,
+    borderWidth: 1,
+  },
+  captureStatusCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderRadius: radii.sm,
+  },
+  captureStatusText: {
+    flex: 1,
+    minWidth: 150,
+  },
+  captureStatusBlock: {
+    gap: 4,
+    alignItems: 'flex-start',
+  },
+  captureActionRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 4,
   },
   captureProgressBar: {
     width: '100%',

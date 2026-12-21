@@ -23,6 +23,79 @@ export interface OfflineTile {
   url: string;
 }
 
+export interface OfflineLevelProgress {
+  zoom: number;
+  total: number;
+  cached: number;
+  remaining: number;
+  percent: number;
+  complete: boolean;
+}
+
+/** Summarize every level in the tile plan, including levels with no tiles. */
+export function summarizeOfflineLevels(tiles: OfflineTile[], cachedKeys: ReadonlySet<string>): OfflineLevelProgress[] {
+  if (tiles.length === 0) return [];
+  const zooms = tiles.map(tile => tile.z);
+  const minZoom = Math.min(...zooms);
+  const maxZoom = Math.max(...zooms);
+  const totals = new Map<number, number>();
+  const cached = new Map<number, number>();
+  for (const tile of tiles) {
+    totals.set(tile.z, (totals.get(tile.z) ?? 0) + 1);
+    if (cachedKeys.has(tileCacheKey(tile.z, tile.x, tile.y))) {
+      cached.set(tile.z, (cached.get(tile.z) ?? 0) + 1);
+    }
+  }
+  return Array.from({ length: maxZoom - minZoom + 1 }, (_, offset) => {
+    const zoom = minZoom + offset;
+    const total = totals.get(zoom) ?? 0;
+    const cachedCount = cached.get(zoom) ?? 0;
+    const remaining = Math.max(0, total - cachedCount);
+    return {
+      zoom,
+      total,
+      cached: cachedCount,
+      remaining,
+      percent: total === 0 ? 100 : Math.floor(cachedCount * 100 / total),
+      complete: remaining === 0,
+    };
+  });
+}
+
+/** Find the nearest uncached tile at one zoom level, wrapping across ±180°. */
+export function findNearestMissingTile(
+  tiles: OfflineTile[],
+  cachedKeys: ReadonlySet<string>,
+  targetZoom: number,
+  refLat: number,
+  refLng: number,
+): OfflineTile | null {
+  if (![targetZoom, refLat, refLng].every(Number.isFinite)) return null;
+  let nearest: OfflineTile | null = null;
+  let nearestDistance = Infinity;
+  for (const tile of tiles) {
+    if (tile.z !== targetZoom || cachedKeys.has(tileCacheKey(tile.z, tile.x, tile.y))) continue;
+    const [[south, west], [north, east]] = tileBoundsLatLng(tile.x, tile.y, tile.z);
+    const latitude = (south + north) / 2;
+    const longitude = (west + east) / 2;
+    const rawLongitudeDelta = Math.abs(longitude - refLng) % 360;
+    const longitudeDelta = Math.min(rawLongitudeDelta, 360 - rawLongitudeDelta);
+    const distance = (latitude - refLat) ** 2 + longitudeDelta ** 2;
+    if (distance < nearestDistance) {
+      nearest = tile;
+      nearestDistance = distance;
+    }
+  }
+  return nearest;
+}
+
+/** Prefer the current incomplete zoom, then resume at the lowest incomplete level. */
+export function pickNextIncompleteLevel(levels: OfflineLevelProgress[], currentZoom: number): OfflineLevelProgress | null {
+  const current = levels.find(level => level.zoom === currentZoom && level.remaining > 0);
+  if (current) return current;
+  return levels.find(level => level.remaining > 0) ?? null;
+}
+
 /** Return Leaflet bounds for a standard Web Mercator XYZ tile. */
 export function tileBoundsLatLng(x: number, y: number, z: number): [[number, number], [number, number]] {
   if (!Number.isInteger(z) || z < 0 || z > 22) {
