@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import { RouteIssue } from '../components/apis/GitHubAPI';
 import { convertBlobUrlToRawUrl } from './url';
-import { getCorridorTileUrls, tileCacheKey } from './offlineTileCoverage';
+import { getCorridorTileUrls, isTileCacheStale, tileCacheKey } from './offlineTileCoverage';
 import type { OfflineTile } from './offlineTileCoverage';
 import { removeOfflineTileRefs, replaceOfflineTileRefs } from './offlineTileRegistry';
 import type { FeatureCollection } from 'geojson';
@@ -92,6 +92,7 @@ export const computeOfflineTilesForRoute = (
     geojsonData: FeatureCollection,
     bounds: any,
     targetMaxZoom = 15,
+    targetMinZoom?: number,
 ): { tiles: OfflineTile[]; minZoom: number; maxZoom: number } => {
     if (!Number.isInteger(targetMaxZoom) || targetMaxZoom < 0 || targetMaxZoom > 22) {
         throw new RangeError('targetMaxZoom must be an integer from 0 to 22.');
@@ -100,7 +101,10 @@ export const computeOfflineTilesForRoute = (
         typeof bounds.getEast !== 'function' || typeof bounds.getWest !== 'function') {
         throw new Error('Valid route bounds are required to calculate offline map tiles.');
     }
-    const minZoom = Math.min(estimateFitZoom(bounds), targetMaxZoom);
+    const hasValidTargetMinZoom = Number.isInteger(targetMinZoom) && targetMinZoom! >= 0 && targetMinZoom! <= 22;
+    const minZoom = hasValidTargetMinZoom
+        ? Math.min(targetMinZoom!, targetMaxZoom)
+        : Math.min(estimateFitZoom(bounds), targetMaxZoom);
     let maxZoom = targetMaxZoom;
     while (true) {
         try {
@@ -173,31 +177,26 @@ const isValidTileResponse = (response: Response): boolean => {
     return response.ok && !!contentType && contentType.startsWith('image/') && contentType !== 'image/svg+xml';
 };
 
-const getTileCacheExpiry = (response: Response): number => {
-    const cacheControl = response.headers.get('cache-control') || '';
-    if (/\bno-store\b/i.test(cacheControl) || /\bno-cache\b/i.test(cacheControl)) return 0;
-
-    const responseDate = Date.parse(response.headers.get('date') || '');
-    const cacheBase = Number.isFinite(responseDate) ? responseDate : Date.now();
-    const age = Number(response.headers.get('age'));
-    const ageSeconds = Number.isFinite(age) && age >= 0 ? age : 0;
-    const maxAge = cacheControl.match(/(?:^|,)\s*(?:s-maxage|max-age)=(\d+)/i);
-    if (maxAge) return cacheBase + Math.max(0, Number(maxAge[1]) - ageSeconds) * 1000;
-
-    const expires = Date.parse(response.headers.get('expires') || '');
-    if (Number.isFinite(expires)) return expires;
-    return cacheBase + Math.max(0, 7 * 24 * 60 * 60 * 1000 - ageSeconds * 1000);
+const hasNoStoreDirective = (response: Response): boolean => {
+    return /\bno-store\b/i.test(response.headers.get('cache-control') || '');
 };
 
-const findCachedTile = async (cache: Cache, url: string): Promise<{ response: Response; url: string } | null> => {
+const findCachedTile = async (cache: Cache, url: string): Promise<{ response: Response; url: string; isStale: boolean } | null> => {
     const canonical = new URL(url);
     const hosts = ['tile.openstreetmap.org', 'a.tile.openstreetmap.org', 'b.tile.openstreetmap.org', 'c.tile.openstreetmap.org'];
     for (const hostname of hosts) {
         const candidate = new URL(canonical);
         candidate.hostname = hostname;
         const response = await cache.match(candidate.toString(), { ignoreSearch: true });
-        if (response && isValidTileResponse(response) && getTileCacheExpiry(response) > Date.now()) {
-            return { response, url: candidate.toString() };
+        if (response && isValidTileResponse(response) && !hasNoStoreDirective(response)) {
+            return {
+                response,
+                url: candidate.toString(),
+                isStale: isTileCacheStale({
+                    cacheControl: response.headers.get('cache-control'),
+                    cachedAt: response.headers.get('x-openroutes-cached-at'),
+                }),
+            };
         }
     }
     return null;
@@ -207,14 +206,15 @@ const findCachedTile = async (cache: Cache, url: string): Promise<{ response: Re
 export const inspectCachedTiles = async (
     tiles: OfflineTile[],
     options: InspectCachedTilesOptions = {},
-): Promise<{ cachedKeys: Set<string>; cachedUrls: string[]; totalSize: number }> => {
+): Promise<{ cachedKeys: Set<string>; cachedUrls: string[]; totalSize: number; staleTileCount: number }> => {
     if (Platform.OS !== 'web' || typeof caches === 'undefined') {
-        return { cachedKeys: new Set(), cachedUrls: [], totalSize: 0 };
+        return { cachedKeys: new Set(), cachedUrls: [], totalSize: 0, staleTileCount: 0 };
     }
     const cache = await caches.open(CACHE_NAME);
     const cachedKeys = new Set<string>();
     const cachedUrls: string[] = [];
     let totalSize = 0;
+    let staleTileCount = 0;
     const batchSize = 32;
     const batchCount = Math.ceil(tiles.length / batchSize);
     let nextBatch = 0;
@@ -228,20 +228,21 @@ export const inspectCachedTiles = async (
                 const cached = await findCachedTile(cache, tile.url);
                 if (!cached) return null;
                 const size = options.includeSize === false ? 0 : (await cached.response.blob()).size;
-                return { tile, url: cached.url, size };
+                return { tile, url: cached.url, size, isStale: cached.isStale };
             }));
             for (const result of results) {
                 if (!result) continue;
                 cachedKeys.add(tileCacheKey(result.tile.z, result.tile.x, result.tile.y));
                 cachedUrls.push(result.url);
                 totalSize += result.size;
+                if (result.isStale) staleTileCount += 1;
             }
             inspectedCount += batch.length;
             options.onProgress?.(inspectedCount, tiles.length);
         }
     };
     await Promise.all(Array.from({ length: Math.min(4, batchCount) }, () => inspectWorker()));
-    return { cachedKeys, cachedUrls, totalSize };
+    return { cachedKeys, cachedUrls, totalSize, staleTileCount };
 };
 
 export const saveOfflineMap = async (

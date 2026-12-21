@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { FeatureCollection, Geometry } from 'geojson';
 // @ts-expect-error TS5097: Node needs the explicit extension for native TypeScript tests.
-import { findNearestMissingTile, getCorridorTileUrls as tiles, pickNextIncompleteLevel, summarizeOfflineLevels, tileBoundsLatLng, tileCacheKey } from '../utils/offlineTileCoverage.ts';
+import { computeTileCacheExpiryMs, findNearestMissingTile, getCorridorTileUrls as tiles, isTileCacheStale, pickNextIncompleteLevel, summarizeOfflineLevels, tileBoundsLatLng, tileCacheKey } from '../utils/offlineTileCoverage.ts';
 
 const route = (geometry: Geometry): FeatureCollection => ({
   type: 'FeatureCollection', features: [{ type: 'Feature', properties: {}, geometry }],
@@ -142,4 +142,80 @@ test('pickNextIncompleteLevel stays on current zoom, then chooses the lowest rem
   assert.equal(pickNextIncompleteLevel(levels, 14)?.zoom, 14);
   assert.equal(pickNextIncompleteLevel(levels, 13)?.zoom, 14);
   assert.equal(pickNextIncompleteLevel(levels.map(level => ({ ...level, cached: level.total, remaining: 0, percent: 100, complete: true })), 13), null);
+});
+
+test('computeTileCacheExpiryMs includes OSM stale-while-revalidate after old max-age', () => {
+  const nowMs = Date.parse('Mon, 21 Dec 2026 23:01:15 GMT');
+  const expiry = computeTileCacheExpiryMs({
+    cacheControl: 'max-age=12767, stale-while-revalidate=604800, stale-if-error=604800',
+    date: 'Mon, 21 Dec 2026 23:01:15 GMT',
+    age: '171894',
+    expires: 'Thu, 10 Dec 2026 16:10:42 GMT',
+  }, nowMs);
+
+  assert.ok(expiry > nowMs);
+  assert.equal(Math.round((expiry - nowMs) / 1000), 445_673);
+});
+
+test('computeTileCacheExpiryMs caps fresh OSM freshness at seven days', () => {
+  const nowMs = Date.parse('Mon, 21 Dec 2026 23:01:15 GMT');
+  const defaultAgeMs = 7 * 24 * 60 * 60 * 1000;
+  const expiry = computeTileCacheExpiryMs({
+    cacheControl: 'max-age=14343, stale-while-revalidate=604800',
+    date: 'Mon, 21 Dec 2026 23:01:15 GMT',
+    age: '0',
+  }, nowMs, defaultAgeMs);
+
+  assert.equal(expiry, nowMs + defaultAgeMs);
+});
+
+test('computeTileCacheExpiryMs expires max-age responses without stale-while-revalidate', () => {
+  const nowMs = Date.parse('Mon, 21 Dec 2026 23:01:15 GMT');
+  const expiry = computeTileCacheExpiryMs({
+    cacheControl: 'max-age=12767',
+    date: 'Mon, 21 Dec 2026 23:01:15 GMT',
+    age: '171894',
+  }, nowMs);
+
+  assert.equal(expiry, nowMs);
+});
+
+test('computeTileCacheExpiryMs rejects no-store while keeping no-cache tiles eligible', () => {
+  assert.equal(computeTileCacheExpiryMs({ cacheControl: 'public, no-store' }, 1234), 0);
+  assert.equal(computeTileCacheExpiryMs({ cacheControl: 'no-cache' }, 1234), 1234 + 7 * 24 * 60 * 60 * 1000);
+});
+
+test('computeTileCacheExpiryMs honors expires when max-age is absent', () => {
+  const expired = Date.parse('Thu, 10 Dec 2026 16:10:42 GMT');
+  assert.equal(computeTileCacheExpiryMs({ expires: 'Thu, 10 Dec 2026 16:10:42 GMT' }, Date.now()), expired);
+});
+
+test('computeTileCacheExpiryMs defaults to seven days when headers are missing', () => {
+  const nowMs = 1234;
+  const defaultAgeMs = 7 * 24 * 60 * 60 * 1000;
+  assert.equal(computeTileCacheExpiryMs({}, nowMs), nowMs + defaultAgeMs);
+});
+
+test('computeTileCacheExpiryMs starts a fresh seven-day window at local cache time', () => {
+  const cachedAt = 1_798_000_000_000;
+  const defaultAgeMs = 7 * 24 * 60 * 60 * 1000;
+  assert.equal(computeTileCacheExpiryMs({
+    cacheControl: 'max-age=10, no-cache',
+    date: 'Thu, 10 Dec 2026 16:10:42 GMT',
+    age: '999999',
+    expires: 'Thu, 10 Dec 2026 16:10:42 GMT',
+    cachedAt: String(cachedAt),
+  }, cachedAt + 1, defaultAgeMs), cachedAt + defaultAgeMs);
+});
+
+test('tiles older than seven days are flagged stale without invalidating their cache entry', () => {
+  const defaultAgeMs = 7 * 24 * 60 * 60 * 1000;
+  const nowMs = 1_798_000_000_000;
+  const cachedAt = nowMs - defaultAgeMs - 1;
+  const headers = { cachedAt: String(cachedAt) };
+
+  assert.ok(computeTileCacheExpiryMs(headers, nowMs, defaultAgeMs) < nowMs);
+  assert.equal(isTileCacheStale(headers, nowMs, defaultAgeMs), true);
+  assert.equal(isTileCacheStale({ cachedAt: String(nowMs - defaultAgeMs + 1) }, nowMs, defaultAgeMs), false);
+  assert.equal(isTileCacheStale({ cacheControl: 'no-store', cachedAt: String(cachedAt) }, nowMs, defaultAgeMs), false);
 });

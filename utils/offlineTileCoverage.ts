@@ -13,6 +13,59 @@ const MAX_MERCATOR_LATITUDE = 85.0511287798066;
 const DEFAULT_TILE_URL_TEMPLATE = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 const DEFAULT_MAX_TILES = 10_000;
 const ABSOLUTE_CANDIDATE_LIMIT = 2_000_000;
+const DEFAULT_TILE_CACHE_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+export interface TileCacheHeaders {
+  cacheControl?: string | null;
+  date?: string | null;
+  age?: string | null;
+  expires?: string | null;
+  cachedAt?: string | null;
+}
+
+/** Calculate a bounded Cache Storage expiry from standard HTTP freshness headers. */
+export function computeTileCacheExpiryMs(
+  headers: TileCacheHeaders,
+  nowMs = Date.now(),
+  defaultAgeMs = DEFAULT_TILE_CACHE_AGE_MS,
+): number {
+  const cacheControl = headers.cacheControl ?? '';
+  if (/\bno-store\b/i.test(cacheControl)) return 0;
+
+  const hasCachedAt = headers.cachedAt != null && headers.cachedAt.trim() !== '';
+  const cachedAt = hasCachedAt ? Number(headers.cachedAt) : Number.NaN;
+  if (Number.isFinite(cachedAt)) return cachedAt + defaultAgeMs;
+
+  const parsedDate = Date.parse(headers.date ?? '');
+  const cacheBase = Number.isFinite(parsedDate) ? parsedDate : nowMs;
+  const numericAge = Number(headers.age);
+  const ageSeconds = Number.isFinite(numericAge) && numericAge >= 0 ? numericAge : 0;
+  const maxAge = cacheControl.match(/(?:^|,)\s*(?:s-maxage|max-age)=(\d+)/i);
+  const staleWhileRevalidate = cacheControl.match(/(?:^|,)\s*stale-while-revalidate=(\d+)/i);
+
+  if (maxAge) {
+    const swrSeconds = staleWhileRevalidate ? Number(staleWhileRevalidate[1]) : 0;
+    const remainingSeconds = Math.max(0, Number(maxAge[1]) + swrSeconds - ageSeconds);
+    const remainingMs = Math.min(defaultAgeMs, remainingSeconds * 1000);
+    return cacheBase + remainingMs;
+  }
+
+  const expires = Date.parse(headers.expires ?? '');
+  if (Number.isFinite(expires)) return expires;
+  return cacheBase + defaultAgeMs;
+}
+
+/** Report local-cache age without treating old map tiles as unusable. */
+export function isTileCacheStale(
+  headers: TileCacheHeaders,
+  nowMs = Date.now(),
+  maxAgeMs = DEFAULT_TILE_CACHE_AGE_MS,
+): boolean {
+  if (/\bno-store\b/i.test(headers.cacheControl ?? '')) return false;
+  const hasCachedAt = headers.cachedAt != null && headers.cachedAt.trim() !== '';
+  const cachedAt = hasCachedAt ? Number(headers.cachedAt) : Number.NaN;
+  return Number.isFinite(cachedAt) && computeTileCacheExpiryMs(headers, nowMs, maxAgeMs) <= nowMs;
+}
 
 export interface OfflineTile {
   /** Wrapped X coordinate used by the OSM URL. */
