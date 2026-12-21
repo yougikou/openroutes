@@ -31,6 +31,11 @@ export interface OfflineMapSaveOptions {
   totalSize?: number;
 }
 
+export interface InspectCachedTilesOptions {
+  includeSize?: boolean;
+  onProgress?: (current: number, total: number) => void;
+}
+
 // Initialize Leaflet
 let L: any;
 if (Platform.OS === 'web') {
@@ -201,7 +206,7 @@ const findCachedTile = async (cache: Cache, url: string): Promise<{ response: Re
 /** Inspect only Cache Storage; this function never requests tiles from the network. */
 export const inspectCachedTiles = async (
     tiles: OfflineTile[],
-    onProgress?: (current: number, total: number) => void,
+    options: InspectCachedTilesOptions = {},
 ): Promise<{ cachedKeys: Set<string>; cachedUrls: string[]; totalSize: number }> => {
     if (Platform.OS !== 'web' || typeof caches === 'undefined') {
         return { cachedKeys: new Set(), cachedUrls: [], totalSize: 0 };
@@ -210,7 +215,7 @@ export const inspectCachedTiles = async (
     const cachedKeys = new Set<string>();
     const cachedUrls: string[] = [];
     let totalSize = 0;
-    const batchSize = 48;
+    const batchSize = 32;
     const batchCount = Math.ceil(tiles.length / batchSize);
     let nextBatch = 0;
     let inspectedCount = 0;
@@ -222,7 +227,8 @@ export const inspectCachedTiles = async (
             const results = await Promise.all(batch.map(async tile => {
                 const cached = await findCachedTile(cache, tile.url);
                 if (!cached) return null;
-                return { tile, url: cached.url, size: (await cached.response.blob()).size };
+                const size = options.includeSize === false ? 0 : (await cached.response.blob()).size;
+                return { tile, url: cached.url, size };
             }));
             for (const result of results) {
                 if (!result) continue;
@@ -231,10 +237,10 @@ export const inspectCachedTiles = async (
                 totalSize += result.size;
             }
             inspectedCount += batch.length;
-            onProgress?.(inspectedCount, tiles.length);
+            options.onProgress?.(inspectedCount, tiles.length);
         }
     };
-    await Promise.all(Array.from({ length: Math.min(6, batchCount) }, () => inspectWorker()));
+    await Promise.all(Array.from({ length: Math.min(4, batchCount) }, () => inspectWorker()));
     return { cachedKeys, cachedUrls, totalSize };
 };
 
@@ -276,7 +282,7 @@ export const saveOfflineMap = async (
         onProgress(0, tiles.length);
         const inspected = options?.cachedUrls !== undefined && options?.totalSize !== undefined
             ? null
-            : await inspectCachedTiles(tiles, onProgress);
+            : await inspectCachedTiles(tiles, { onProgress });
         const cachedTileUrls = options?.cachedUrls ?? inspected?.cachedUrls ?? [];
         const totalSize = options?.totalSize ?? inspected?.totalSize ?? 0;
         if (!inspected) onProgress(tiles.length, tiles.length);

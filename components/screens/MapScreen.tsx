@@ -257,20 +257,42 @@ const FitBounds = ({ layer, data, attempt, once = false, fitKey = '' }: { layer:
   return null;
 };
 
-const CaptureMapEvents = ({ onZoomChange, onInspect }: { onZoomChange: (zoom: number) => void; onInspect: () => void }) => {
+interface CaptureViewBounds {
+  north: number;
+  south: number;
+  east: number;
+  west: number;
+}
+
+const CaptureMapEvents = ({ onZoomChange, onViewBoundsChange, onInspect }: {
+  onZoomChange: (zoom: number) => void;
+  onViewBoundsChange: (bounds: CaptureViewBounds) => void;
+  onInspect: () => void;
+}) => {
   const map = useMap();
   useEffect(() => {
     let quickTimer: ReturnType<typeof setTimeout> | null = null;
     let settleTimer: ReturnType<typeof setTimeout> | null = null;
     const scheduleInspection = () => {
-      onZoomChange(Math.round(map.getZoom()));
       if (quickTimer) clearTimeout(quickTimer);
       if (settleTimer) clearTimeout(settleTimer);
       quickTimer = setTimeout(onInspect, 300);
       settleTimer = setTimeout(onInspect, 900);
     };
-    scheduleInspection();
-    map.on('moveend zoomend tileload', scheduleInspection);
+    const updateView = () => {
+      onZoomChange(Math.round(map.getZoom()));
+      const bounds = map.getBounds();
+      onViewBoundsChange({
+        north: bounds.getNorth(),
+        south: bounds.getSouth(),
+        east: bounds.getEast(),
+        west: bounds.getWest(),
+      });
+      scheduleInspection();
+    };
+    updateView();
+    map.on('moveend zoomend', updateView);
+    map.on('tileload', scheduleInspection);
     const tileLayers: any[] = [];
     map.eachLayer((layer: any) => {
       if (typeof layer?.on !== 'function') return;
@@ -278,12 +300,13 @@ const CaptureMapEvents = ({ onZoomChange, onInspect }: { onZoomChange: (zoom: nu
       tileLayers.push(layer);
     });
     return () => {
-      map.off('moveend zoomend tileload', scheduleInspection);
+      map.off('moveend zoomend', updateView);
+      map.off('tileload', scheduleInspection);
       tileLayers.forEach(layer => layer.off('tileload', scheduleInspection));
       if (quickTimer) clearTimeout(quickTimer);
       if (settleTimer) clearTimeout(settleTimer);
     };
-  }, [map, onZoomChange, onInspect]);
+  }, [map, onZoomChange, onViewBoundsChange, onInspect]);
   return null;
 };
 
@@ -291,6 +314,21 @@ const formatDefaultOfflineTitle = (baseTitle: string): string => {
   const now = new Date();
   const pad = (value: number) => String(value).padStart(2, '0');
   return `${baseTitle} ${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+};
+
+type TileBoundsLatLng = ReturnType<typeof tileBoundsLatLng>;
+
+const tileIntersectsView = (tileBounds: TileBoundsLatLng, view: CaptureViewBounds | null): boolean => {
+  if (!view) return false;
+  const [[south, west], [north, east]] = tileBounds;
+  const latitudePad = Math.max((view.north - view.south) * 0.12, 0.001);
+  const longitudePad = Math.max((view.east - view.west) * 0.12, 0.001);
+  const viewSouth = view.south - latitudePad;
+  const viewNorth = view.north + latitudePad;
+  if (north < viewSouth || south > viewNorth) return false;
+  const viewWest = view.west - longitudePad;
+  const viewEast = view.east + longitudePad;
+  return [-360, 0, 360].some(offset => east + offset >= viewWest && west + offset <= viewEast);
 };
 
 interface MapScreenProps {
@@ -314,18 +352,31 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
   const [isOfflineFallback, setIsOfflineFallback] = useState(false);
   const [mapInstance, setMapInstance] = useState<any>(null);
   const trackedRouteId = React.useRef<string | null>(null);
-  const captureRequested = Platform.OS === 'web' && mode === 'offline-capture' && !!routeId;
+  const numericRouteId = Number(routeId);
+  const validRouteId = Number.isSafeInteger(numericRouteId) && numericRouteId >= 1;
+  const captureRequested = Platform.OS === 'web' && mode === 'offline-capture' && validRouteId;
   const [targetMaxZoom, setTargetMaxZoom] = useState<15 | 16>(15);
   const [capturePlan, setCapturePlan] = useState<{ tiles: OfflineTile[]; minZoom: number; maxZoom: number } | null>(null);
   const [captureError, setCaptureError] = useState<string | null>(null);
   const [cachedKeys, setCachedKeys] = useState<Set<string>>(new Set());
   const [currentZoom, setCurrentZoom] = useState(0);
+  const [viewBounds, setViewBounds] = useState<CaptureViewBounds | null>(null);
+  const [captureHudHeight, setCaptureHudHeight] = useState(0);
   const [saveDialogVisible, setSaveDialogVisible] = useState(false);
   const [saveTitle, setSaveTitle] = useState('');
   const [savingOfflineMap, setSavingOfflineMap] = useState(false);
   const [saveSnackbarVisible, setSaveSnackbarVisible] = useState(false);
   const [saveSnackbarText, setSaveSnackbarText] = useState('');
   const inspectionSequence = React.useRef(0);
+  const mountedRef = React.useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      inspectionSequence.current += 1;
+    };
+  }, []);
 
   useEffect(() => {
     if (!geoJsonData || !routeId || (source === 'detail' && standalone !== 'true')) return;
@@ -414,10 +465,16 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
   }, [url, routeId, source, attempt]);
 
   const captureActive = captureRequested && !!geoJsonData;
+  React.useLayoutEffect(() => {
+    inspectionSequence.current += 1;
+  }, [captureActive, geoJsonData, targetMaxZoom]);
+
   useEffect(() => {
+    const sequence = ++inspectionSequence.current;
     if (!captureActive || !geoJsonData) {
       setCapturePlan(null);
       setCaptureError(null);
+      setCachedKeys(new Set());
       return;
     }
     try {
@@ -426,29 +483,35 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
       if (!bounds.isValid()) throw new Error('The route does not contain valid map coordinates.');
       const plan = computeOfflineTilesForRoute(geoJsonData as FeatureCollection, bounds, targetMaxZoom);
       setCapturePlan(plan);
-      setCachedKeys(new Set());
+      const planKeys = new Set(plan.tiles.map(tile => tileCacheKey(tile.z, tile.x, tile.y)));
+      setCachedKeys(previous => new Set([...previous].filter(key => planKeys.has(key))));
       setCaptureError(null);
+      void inspectCachedTiles(plan.tiles, { includeSize: false }).then(result => {
+        if (mountedRef.current && sequence === inspectionSequence.current) setCachedKeys(result.cachedKeys);
+      }).catch(error => console.warn('Could not inspect cached map tiles:', error));
     } catch (error) {
       console.error('Could not calculate offline map coverage:', error);
       setCapturePlan(null);
-      setCaptureError(error instanceof Error ? error.message : 'Could not calculate offline map coverage.');
+      setCachedKeys(new Set());
+      setCaptureError(i18n.t('map_route_invalid'));
     }
   }, [captureActive, geoJsonData, targetMaxZoom]);
 
   const handleCaptureZoomChange = useCallback((zoom: number) => setCurrentZoom(zoom), []);
+  const handleCaptureViewBoundsChange = useCallback((bounds: CaptureViewBounds) => setViewBounds(bounds), []);
   const handleCaptureInspect = useCallback(async () => {
     if (!capturePlan) return;
     const sequence = ++inspectionSequence.current;
     try {
-      const result = await inspectCachedTiles(capturePlan.tiles);
-      if (sequence === inspectionSequence.current) setCachedKeys(result.cachedKeys);
+      const result = await inspectCachedTiles(capturePlan.tiles, { includeSize: false });
+      if (mountedRef.current && sequence === inspectionSequence.current) setCachedKeys(result.cachedKeys);
     } catch (error) {
       console.warn('Could not inspect cached map tiles:', error);
     }
   }, [capturePlan]);
 
   const openSaveDialog = () => {
-    setSaveTitle(formatDefaultOfflineTitle(title || 'Route'));
+    setSaveTitle(formatDefaultOfflineTitle(title || i18n.t('route_label')));
     setSaveDialogVisible(true);
   };
 
@@ -462,7 +525,9 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
         route = await fetchIssueById(issueNumber, await readData('github_access_token'));
         cacheRouteDetail(route);
       }
-      const cacheSnapshot = await inspectCachedTiles(capturePlan.tiles);
+      if (!mountedRef.current) return;
+      const cacheSnapshot = await inspectCachedTiles(capturePlan.tiles, { includeSize: true });
+      if (!mountedRef.current) return;
       setCachedKeys(cacheSnapshot.cachedKeys);
       await saveOfflineMap(route, () => undefined, {
         customTitle: saveTitle,
@@ -473,17 +538,29 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
         cachedUrls: cacheSnapshot.cachedUrls,
         totalSize: cacheSnapshot.totalSize,
       });
-      setSaveDialogVisible(false);
-      setSaveSnackbarText(i18n.t('offline_download_success'));
-      setSaveSnackbarVisible(true);
+      if (mountedRef.current) {
+        setSaveDialogVisible(false);
+        setSaveSnackbarText(i18n.t('offline_download_success'));
+        setSaveSnackbarVisible(true);
+      }
     } catch (error) {
       console.error('Could not save offline map package:', error);
-      setSaveSnackbarText(i18n.t('offline_download_error'));
-      setSaveSnackbarVisible(true);
+      if (mountedRef.current) {
+        setSaveSnackbarText(i18n.t('offline_download_error'));
+        setSaveSnackbarVisible(true);
+      }
     } finally {
-      setSavingOfflineMap(false);
+      if (mountedRef.current) setSavingOfflineMap(false);
     }
   };
+
+  const captureTileBounds = React.useMemo(() => {
+    const bounds = new Map<string, TileBoundsLatLng>();
+    for (const tile of capturePlan?.tiles ?? []) {
+      bounds.set(tileCacheKey(tile.z, tile.x, tile.y), tileBoundsLatLng(tile.x, tile.y, tile.z));
+    }
+    return bounds;
+  }, [capturePlan]);
 
   const captureStats = React.useMemo(() => {
     if (!capturePlan) return null;
@@ -494,8 +571,10 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
       groups.set(tile.z, group);
     }
     const total = capturePlan.tiles.length;
-    const cached = cachedKeys.size;
-    const percent = total === 0 ? 100 : Math.floor(cached * 100 / total);
+    const cached = capturePlan.tiles.reduce((count, tile) =>
+      count + (cachedKeys.has(tileCacheKey(tile.z, tile.x, tile.y)) ? 1 : 0), 0);
+    const percent = total === 0 ? 100 : Math.min(100, Math.floor(cached * 100 / total));
+    const currentZoomInRange = currentZoom >= capturePlan.minZoom && currentZoom <= capturePlan.maxZoom;
     const currentTiles = groups.get(currentZoom) ?? [];
     const currentMissing = currentTiles.filter(tile => !cachedKeys.has(tileCacheKey(tile.z, tile.x, tile.y))).length;
     const missingLevels = [...groups.entries()]
@@ -505,19 +584,27 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
       }))
       .filter(level => level.remaining > 0)
       .sort((left, right) => Math.abs(left.zoom - currentZoom) - Math.abs(right.zoom - currentZoom));
-    const visibleZoom = currentTiles.length > 0
-      ? currentZoom
-      : missingLevels[0]?.zoom ?? [...groups.keys()].sort((a, b) => Math.abs(a - currentZoom) - Math.abs(b - currentZoom))[0];
-    const visibleTiles = visibleZoom === undefined ? [] : groups.get(visibleZoom) ?? [];
+    const nearestMissingLevel = missingLevels[0];
+    const visibleTiles = currentZoomInRange
+      ? currentTiles.filter(tile => tileIntersectsView(
+        captureTileBounds.get(tileCacheKey(tile.z, tile.x, tile.y))!, viewBounds,
+      ))
+      : [];
     const hint = percent >= 100
       ? i18n.t('offline_hint_complete')
       : currentMissing > 0
         ? i18n.t('offline_hint_pan')
-        : missingLevels[0]
-          ? i18n.t('offline_hint_zoom', { zoom: missingLevels[0].zoom, count: missingLevels[0].remaining })
+        : nearestMissingLevel && !currentZoomInRange
+          ? i18n.t('offline_hint_zoom_outside', { current: currentZoom, zoom: nearestMissingLevel.zoom, count: nearestMissingLevel.remaining })
+          : nearestMissingLevel
+            ? i18n.t('offline_hint_zoom', { zoom: nearestMissingLevel.zoom, count: nearestMissingLevel.remaining })
           : i18n.t('offline_hint_complete');
-    return { total, cached, percent, visibleTiles, visibleZoom, currentMissing, missingLevels, hint };
-  }, [capturePlan, cachedKeys, currentZoom]);
+    return { total, cached, percent, visibleTiles, hint };
+  }, [capturePlan, captureTileBounds, cachedKeys, currentZoom, viewBounds]);
+
+  const captureSaveBottom = Math.max(24, insets.bottom + 16);
+  const captureFabBottom = captureSaveBottom + 68;
+  const captureSnackbarBottom = captureFabBottom + 48 + spacing.sm;
 
   // Track User Location (Background/Auto)
   useEffect(() => {
@@ -751,14 +838,19 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
             />}
             {geoJsonData && <FitBounds layer={layer} data={geoJsonData} attempt={attempt} once={captureActive} fitKey={`${routeId ?? ''}-${url ?? ''}`} />}
             {captureActive && capturePlan && captureStats && <>
-              <CaptureMapEvents onZoomChange={handleCaptureZoomChange} onInspect={handleCaptureInspect} />
+              <CaptureMapEvents
+                key={`${routeId ?? ''}-${url ?? ''}-${targetMaxZoom}-${attempt}`}
+                onZoomChange={handleCaptureZoomChange}
+                onViewBoundsChange={handleCaptureViewBoundsChange}
+                onInspect={handleCaptureInspect}
+              />
               {captureStats.visibleTiles.map(tile => {
                 const cached = cachedKeys.has(tileCacheKey(tile.z, tile.x, tile.y));
                 return <Rectangle
                   key={tileCacheKey(tile.z, tile.x, tile.y)}
-                  bounds={tileBoundsLatLng(tile.x, tile.y, tile.z)}
+                  bounds={captureTileBounds.get(tileCacheKey(tile.z, tile.x, tile.y))!}
                   pathOptions={cached
-                    ? { color: '#00BA63', weight: 1, fillColor: '#00BA63', fillOpacity: 0.06 }
+                    ? { color: theme.colors.primary, weight: 1, fillColor: theme.colors.primary, fillOpacity: 0.06 }
                     : { color: '#D97706', weight: 1.5, fillColor: '#F59E0B', fillOpacity: 0.16, dashArray: '4 4' }}
                   interactive={false}
                 />;
@@ -780,16 +872,16 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
 
        <FAB
          icon="crosshairs-gps"
-         style={[styles.locateFab, { bottom: captureActive ? insets.bottom + 76 : 80 + insets.bottom, backgroundColor: theme.colors.surface }]}
+         style={[styles.locateFab, { bottom: captureActive ? captureFabBottom : 80 + insets.bottom, backgroundColor: theme.colors.surface }]}
          onPress={handleLocateMe}
          accessibilityLabel="Locate Me"
          size="small"
        />
 
-       {!standalone && !captureActive && (
+       {!standalone && (
          <FAB
            icon="open-in-new"
-         style={[styles.openFab, { bottom: 80 + insets.bottom, backgroundColor: theme.colors.surface }]}
+         style={[styles.openFab, { bottom: captureActive ? captureFabBottom : 80 + insets.bottom, backgroundColor: theme.colors.surface }]}
            onPress={handleOpenInBrowser}
            size="small"
          />
@@ -799,26 +891,42 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
           <Text variant="titleMedium" numberOfLines={1} style={{ color: theme.colors.onSurfaceVariant }}>{title || 'Route Map'}</Text>
        </View>}
 
-       {captureActive && <Surface style={[styles.captureHud, { top: 12 + insets.top, backgroundColor: theme.colors.surface }]} elevation={4}>
-          <View style={styles.captureHudTopRow}>
-            <Text variant="titleSmall" numberOfLines={1} style={[styles.captureHudTitle, { color: theme.colors.onSurface }]}>{title || 'Route Map'}</Text>
-            <Chip compact selected={targetMaxZoom === 15} showSelectedCheck={false} onPress={() => setTargetMaxZoom(15)} style={styles.zoomChip} textStyle={styles.zoomChipText}>{i18n.t('offline_zoom_standard')}</Chip>
-            <Chip compact selected={targetMaxZoom === 16} showSelectedCheck={false} onPress={() => setTargetMaxZoom(16)} style={styles.zoomChip} textStyle={styles.zoomChipText}>{i18n.t('offline_zoom_detail')}</Chip>
-            <IconButton icon="refresh" size={20} style={styles.captureRefresh} accessibilityLabel={i18n.t('offline_checking_cache')} onPress={() => void handleCaptureInspect()} />
-          </View>
-          {captureStats ? <>
-            <View style={styles.captureProgressRow}>
-              <Text variant="titleMedium" style={[styles.capturePercent, { color: '#00BA63' }]}>{captureStats.percent}%</Text>
-              <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>{captureStats.cached} / {captureStats.total}</Text>
-              <ProgressBar progress={captureStats.percent / 100} color="#00BA63" style={styles.captureProgressBar} />
+       {captureActive && <View style={[styles.captureHudPositioner, { top: 68 + insets.top }]}>
+         <Surface
+           style={[styles.captureHud, { backgroundColor: theme.colors.surface }]}
+           elevation={4}
+           onLayout={event => {
+             const nextHeight = Math.ceil(event.nativeEvent.layout.height);
+             setCaptureHudHeight(previous => previous === nextHeight ? previous : nextHeight);
+           }}
+         >
+            <View style={styles.captureHudTopRow}>
+              <Text variant="titleSmall" numberOfLines={1} style={[styles.captureHudTitle, { color: theme.colors.onSurface }]}>{title || i18n.t('route_label')}</Text>
+              <IconButton icon="refresh" size={20} style={styles.captureRefresh} disabled={!capturePlan} accessibilityLabel={i18n.t('offline_checking_cache')} onPress={() => void handleCaptureInspect()} />
             </View>
-            <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>{captureStats.hint}</Text>
-          </> : <Text variant="bodySmall" style={{ color: theme.colors.error }}>{captureError || i18n.t('map_route_invalid')}</Text>}
-       </Surface>}
+            <View style={styles.captureZoomRow}>
+              <Chip compact selected={targetMaxZoom === 15} disabled={!capturePlan} showSelectedCheck={false} onPress={() => setTargetMaxZoom(15)} style={styles.zoomChip} textStyle={styles.zoomChipText}>{i18n.t('offline_zoom_standard')}</Chip>
+              <Chip compact selected={targetMaxZoom === 16} disabled={!capturePlan} showSelectedCheck={false} onPress={() => setTargetMaxZoom(16)} style={styles.zoomChip} textStyle={styles.zoomChipText}>{i18n.t('offline_zoom_detail')}</Chip>
+              <Surface style={[styles.currentZoomBadge, { backgroundColor: theme.colors.secondaryContainer }]}>
+                <Text variant="labelSmall" style={{ color: theme.colors.onSecondaryContainer }}>{i18n.t('offline_current_zoom', { zoom: currentZoom })}</Text>
+              </Surface>
+            </View>
+            {captureStats ? <>
+              <View style={styles.captureProgressRow}>
+                <Text variant="titleMedium" style={[styles.capturePercent, { color: theme.colors.onPrimaryContainer }]}>{captureStats.percent}%</Text>
+                <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>{captureStats.cached} / {captureStats.total}</Text>
+                <ProgressBar progress={captureStats.percent / 100} color={theme.colors.primary} style={styles.captureProgressBar} />
+              </View>
+              <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>{captureStats.hint}</Text>
+            </> : <Text variant="bodySmall" style={{ color: theme.colors.error }}>{captureError || i18n.t('map_route_invalid')}</Text>}
+         </Surface>
+       </View>}
 
-       {(cssFailed || isOfflineFallback) && <View style={[
+       {(cssFailed || isOfflineFallback) && (!captureActive || captureHudHeight > 0) && <View style={[
          styles.statusStack,
-         { top: (captureActive ? 166 : 64) + insets.top, left: standalone ? 16 : 70 },
+         captureActive
+           ? { top: 68 + insets.top + captureHudHeight + spacing.sm, left: 12, right: 12, maxWidth: 460, alignSelf: 'center' }
+           : { top: 64 + insets.top, left: standalone ? 16 : 70 },
        ]}>
          {cssFailed && <Surface style={[
            styles.cssWarning,
@@ -840,14 +948,16 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
          </Surface>}
        </View>}
 
-       {captureActive && capturePlan && captureStats && <Button
-         mode={captureStats.percent >= 100 ? 'contained' : 'outlined'}
-         buttonColor={captureStats.percent >= 100 ? theme.colors.primary : theme.colors.surface}
-         textColor={captureStats.percent >= 100 ? theme.colors.onPrimary : theme.colors.primary}
-         style={[styles.captureSaveButton, { bottom: Math.max(24, insets.bottom + 16), borderColor: theme.colors.outline, backgroundColor: captureStats.percent >= 100 ? theme.colors.primary : theme.colors.surface }]}
-         contentStyle={styles.captureSaveButtonContent}
-         onPress={openSaveDialog}
-       >{captureStats.percent >= 100 ? i18n.t('offline_save_package') : `${i18n.t('offline_save_package')} (${captureStats.percent}%)`}</Button>}
+       {captureActive && capturePlan && captureStats && <View style={[styles.captureSavePositioner, { bottom: captureSaveBottom }]}>
+         <Button
+           mode={captureStats.percent >= 100 ? 'contained' : 'outlined'}
+           buttonColor={captureStats.percent >= 100 ? theme.colors.primary : theme.colors.surface}
+           textColor={captureStats.percent >= 100 ? theme.colors.onPrimary : theme.colors.primary}
+           style={[styles.captureSaveButton, { borderColor: theme.colors.outline, backgroundColor: captureStats.percent >= 100 ? theme.colors.primary : theme.colors.surface }]}
+           contentStyle={styles.captureSaveButtonContent}
+           onPress={openSaveDialog}
+         >{captureStats.percent >= 100 ? i18n.t('offline_save_package') : `${i18n.t('offline_save_package')} (${captureStats.percent}%)`}</Button>
+       </View>}
 
        {captureRequested && <Portal>
          <Dialog visible={saveDialogVisible} onDismiss={() => { if (!savingOfflineMap) setSaveDialogVisible(false); }}>
@@ -870,7 +980,7 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
            visible={saveSnackbarVisible}
            onDismiss={() => setSaveSnackbarVisible(false)}
            duration={4000}
-           style={{ marginBottom: captureActive ? 76 + insets.bottom : 0 }}
+           style={captureActive ? [styles.captureSnackbar, { marginBottom: captureSnackbarBottom }] : undefined}
            action={saveSnackbarText === i18n.t('offline_download_success') ? {
              label: i18n.t('offline_view_saved'),
              onPress: () => { setSaveSnackbarVisible(false); router.push('/app/offline'); },
@@ -940,32 +1050,48 @@ const styles = StyleSheet.create({
     zIndex: 1000,
   },
   captureHud: {
-    position: 'absolute',
-    left: 12,
-    right: 12,
-    maxWidth: 820,
-    alignSelf: 'center',
+    width: '100%',
+    maxWidth: 460,
     paddingHorizontal: 10,
     paddingVertical: 8,
     borderRadius: radii.md,
     gap: 5,
     zIndex: 1001,
   },
+  captureHudPositioner: {
+    position: 'absolute',
+    left: 12,
+    right: 12,
+    alignItems: 'center',
+    zIndex: 1001,
+  },
   captureHudTopRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
-    gap: 2,
+    gap: 6,
   },
   captureHudTitle: {
     flex: 1,
-    minWidth: 42,
+    minWidth: 120,
+  },
+  captureZoomRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 4,
   },
   zoomChip: {
     marginHorizontal: 0,
     paddingHorizontal: 0,
   },
   zoomChipText: {
-    fontSize: 11,
+    fontSize: 12,
+  },
+  currentZoomBadge: {
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 18,
   },
   captureRefresh: {
     margin: 0,
@@ -984,11 +1110,16 @@ const styles = StyleSheet.create({
     height: 7,
     borderRadius: 4,
   },
-  captureSaveButton: {
+  captureSavePositioner: {
     position: 'absolute',
     left: 16,
     right: 16,
+    alignItems: 'center',
     zIndex: 1002,
+  },
+  captureSaveButton: {
+    width: '100%',
+    maxWidth: 420,
     borderWidth: 1,
   },
   captureSaveButtonContent: {
@@ -998,6 +1129,11 @@ const styles = StyleSheet.create({
     marginTop: spacing.md,
     padding: spacing.md,
     borderRadius: radii.sm,
+  },
+  captureSnackbar: {
+    alignSelf: 'center',
+    maxWidth: 480,
+    marginHorizontal: 16,
   },
   cssWarning: {
     flexDirection: 'row',
