@@ -23,6 +23,28 @@ export interface OfflineTile {
   url: string;
 }
 
+/** Return Leaflet bounds for a standard Web Mercator XYZ tile. */
+export function tileBoundsLatLng(x: number, y: number, z: number): [[number, number], [number, number]] {
+  if (!Number.isInteger(z) || z < 0 || z > 22) {
+    throw new RangeError('Zoom must be an integer from 0 to 22.');
+  }
+  if (!Number.isFinite(x) || !Number.isFinite(y)) {
+    throw new RangeError('Tile coordinates must be finite numbers.');
+  }
+  const count = 2 ** z;
+  const safeX = Math.max(0, Math.min(count - 1, Math.floor(x)));
+  const safeY = Math.max(0, Math.min(count - 1, Math.floor(y)));
+  const west = tileToLongitude(safeX, z);
+  const east = tileToLongitude(safeX + 1, z);
+  const north = tileToLatitude(safeY, z);
+  const south = tileToLatitude(safeY + 1, z);
+  return [[south, west], [north, east]];
+}
+
+export function tileCacheKey(z: number, x: number, y: number): string {
+  return `${z}/${x}/${y}`;
+}
+
 export interface OfflineTileCoverageOptions {
   minZoom: number;
   maxZoom: number;

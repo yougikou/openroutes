@@ -1,13 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { View, ScrollView, StyleSheet, useWindowDimensions, Platform, Linking } from 'react-native';
-import { Appbar, Text, Avatar, Button, Surface, Chip, Divider, useTheme, Portal, Dialog, ProgressBar, Snackbar } from 'react-native-paper';
+import { Appbar, Text, Avatar, Button, Surface, Chip, Divider, useTheme, Portal, Snackbar } from 'react-native-paper';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import Head from 'expo-router/head';
 import { Image } from 'expo-image';
 import i18n from '../i18n/i18n';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { RouteIssue, fetchIssueById } from '../apis/GitHubAPI';
-import { saveOfflineMap } from '../../utils/offlineMapUtils';
 import { cacheRouteDetail, getCachedRouteDetail } from '../../utils/RouteCache';
 import { readData } from '../apis/StorageAPI';
 import { convertBlobUrlToRawUrl, isRouteFilePendingArchive } from '../../utils/url';
@@ -30,9 +29,6 @@ export default function RouteDetailScreen() {
   const [previewError, setPreviewError] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
-  const [downloading, setDownloading] = useState(false);
-  const [progress, setProgress] = useState(0);
-  const [showConfirm, setShowConfirm] = useState(false);
   const [snackbarVisible, setSnackbarVisible] = useState(false);
   const [snackbarMsg, setSnackbarMsg] = useState('');
   const trackedRouteId = useRef<number | null>(null);
@@ -44,28 +40,22 @@ export default function RouteDetailScreen() {
   }, [routeItem]);
 
   const handleDownloadPress = () => {
-     setShowConfirm(true);
-  };
-
-  const executeDownload = async () => {
-      setShowConfirm(false);
-      setDownloading(true);
-      setProgress(0);
-      try {
-          if (routeItem) {
-            await saveOfflineMap(routeItem, (current, total) => {
-                setProgress(total > 0 ? current / total : 0);
-            });
-            setSnackbarMsg(i18n.t('offline_download_success'));
-            setSnackbarVisible(true);
-          }
-      } catch (e) {
-          console.error(e);
-          setSnackbarMsg(i18n.t('offline_download_error'));
-          setSnackbarVisible(true);
-      } finally {
-          setDownloading(false);
-      }
+     if (!routeItem?.geojson?.uri) return;
+     if (isRouteFilePendingArchive(routeItem.geojson.uri)) {
+       setSnackbarMsg(i18n.t('detail_preview_archiving'));
+       setSnackbarVisible(true);
+       return;
+     }
+     cacheRouteDetail(routeItem);
+     router.push({
+       pathname: '/app/map',
+       params: {
+         url: routeItem.geojson.uri,
+         title: routeItem.title,
+         routeId: routeItem.number.toString(),
+         mode: 'offline-capture',
+       },
+     });
   };
 
   const loadRoute = useCallback(async () => {
@@ -310,32 +300,11 @@ export default function RouteDetailScreen() {
       {routeItem.geojson?.uri && (
         <View style={[styles.bottomActions, { backgroundColor: theme.colors.surface, borderTopColor: theme.colors.outlineVariant, paddingHorizontal: Math.max(16, Math.min(32, (width - 760) / 2)) }]}>
           <Button mode="contained" icon="map" style={{ flex: 1 }} contentStyle={{ minHeight: 48 }} onPress={handleViewMap}>{i18n.t('view_in_map')}</Button>
-          {Platform.OS === 'web' && <Button mode="outlined" icon="download" style={{ flex: 1 }} contentStyle={{ minHeight: 48 }} onPress={handleDownloadPress} disabled={downloading || isPendingArchive}>{i18n.t('offline_download_btn')}</Button>}
+          {Platform.OS === 'web' && <Button mode="outlined" icon="download" style={{ flex: 1 }} contentStyle={{ minHeight: 48 }} onPress={handleDownloadPress} disabled={isPendingArchive}>{i18n.t('offline_download_btn')}</Button>}
       </View>
       )}
 
       <Portal>
-        <Dialog visible={showConfirm} onDismiss={() => setShowConfirm(false)}>
-            <Dialog.Title>{i18n.t('offline_manage_title')}</Dialog.Title>
-            <Dialog.Content>
-                <Text variant="bodyMedium">{i18n.t('offline_download_confirm')}</Text>
-            </Dialog.Content>
-            <Dialog.Actions>
-                <Button onPress={() => setShowConfirm(false)}>{i18n.t('cancel')}</Button>
-                <Button onPress={executeDownload}>{i18n.t('confirm')}</Button>
-            </Dialog.Actions>
-        </Dialog>
-
-        <Dialog visible={downloading} dismissable={false}>
-            <Dialog.Content>
-                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-                     <Text variant="titleMedium" style={{ fontWeight: 'bold' }}>{i18n.t('offline_downloading')}</Text>
-                     <Text variant="bodyMedium">{Math.round(progress * 100)}%</Text>
-                 </View>
-                 <ProgressBar progress={progress} />
-            </Dialog.Content>
-        </Dialog>
-
         <Snackbar
             visible={snackbarVisible}
             onDismiss={() => setSnackbarVisible(false)}

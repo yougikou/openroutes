@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { FeatureCollection, Geometry } from 'geojson';
 // @ts-expect-error TS5097: Node needs the explicit extension for native TypeScript tests.
-import { getCorridorTileUrls as tiles } from '../utils/offlineTileCoverage.ts';
+import { getCorridorTileUrls as tiles, tileBoundsLatLng, tileCacheKey } from '../utils/offlineTileCoverage.ts';
 
 const route = (geometry: Geometry): FeatureCollection => ({
   type: 'FeatureCollection', features: [{ type: 'Feature', properties: {}, geometry }],
@@ -69,4 +69,30 @@ test('invalid coordinates cannot create a segment', () => {
 test('non-finite or null elevation values do not invalidate horizontal coordinates', () => {
   const withElevation = line([[0, 0, Number.NaN], [0.01, 0, null] as any]);
   assert.deepEqual(tiles(withElevation, zoom), tiles(line(path), zoom));
+});
+
+test('tileBoundsLatLng returns the world bounds at z0 and standard tile bounds', () => {
+  const world = tileBoundsLatLng(0, 0, 0);
+  assert.ok(Math.abs(world[0][0] - -85.0511287798066) < 1e-10);
+  assert.equal(world[0][1], -180);
+  assert.ok(Math.abs(world[1][0] - 85.0511287798066) < 1e-10);
+  assert.equal(world[1][1], 180);
+
+  const easternNorthTile = tileBoundsLatLng(1, 0, 1);
+  assert.ok(Math.abs(easternNorthTile[0][0]) < 1e-10);
+  assert.equal(easternNorthTile[0][1], 0);
+  assert.ok(Math.abs(easternNorthTile[1][0] - 85.0511287798066) < 1e-10);
+  assert.equal(easternNorthTile[1][1], 180);
+});
+
+test('tileBoundsLatLng protects tile matrix boundaries and rejects invalid zoom', () => {
+  assert.deepEqual(tileBoundsLatLng(-10, -1, 1), tileBoundsLatLng(0, 0, 1));
+  assert.deepEqual(tileBoundsLatLng(8, 8, 1), tileBoundsLatLng(1, 1, 1));
+  assert.throws(() => tileBoundsLatLng(0, 0, -1), RangeError);
+  assert.throws(() => tileBoundsLatLng(0, 0, 23), RangeError);
+  assert.throws(() => tileBoundsLatLng(Number.NaN, 0, 1), RangeError);
+});
+
+test('tileCacheKey uses the zoom, x, y path format', () => {
+  assert.equal(tileCacheKey(15, 16384, 10892), '15/16384/10892');
 });
