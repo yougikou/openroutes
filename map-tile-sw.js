@@ -25,7 +25,8 @@ const getCacheExpiry = response => {
   const maxAge = cacheControl.match(/(?:^|,)\s*(?:s-maxage|max-age)=(\d+)/i);
   const responseDate = Date.parse(response.headers.get('date') || '');
   const cacheBase = Number.isFinite(responseDate) ? responseDate : Date.now();
-  const ageSeconds = Number(response.headers.get('age') || 0);
+  const age = Number(response.headers.get('age'));
+  const ageSeconds = Number.isFinite(age) && age >= 0 ? age : 0;
   if (maxAge) {
     return cacheBase + Math.max(0, Number(maxAge[1]) - ageSeconds) * 1000;
   }
