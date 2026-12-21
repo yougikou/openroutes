@@ -74,6 +74,11 @@ self.addEventListener('fetch', event => {
       const expiresAt = getCacheExpiry(networkResponse);
       if (expiresAt > Date.now()) {
         const cacheUpdate = cache.put(canonicalRequest, networkResponse.clone())
+          .then(() => self.clients.matchAll({ type: 'window' }).then(clients => {
+            for (const client of clients) {
+              client.postMessage({ type: 'OPENROUTES_TILE_CACHED', url: canonicalUrl.toString() });
+            }
+          }).catch(() => {}))
           .catch(error => console.warn('Failed to cache OSM tile:', error));
         event.waitUntil(cacheUpdate);
       }
