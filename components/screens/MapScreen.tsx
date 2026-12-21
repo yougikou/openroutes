@@ -243,14 +243,14 @@ function cleanRoute(data: any) {
   return hasTrack.value ? { ...data, features } : null;
 }
 
-const FitBounds = ({ layer, data, attempt, once = false, fitKey = '' }: { layer: React.RefObject<any>, data: any, attempt: number, once?: boolean, fitKey?: string }) => {
+const FitBounds = ({ layer, data, attempt, once = false, fitKey = '', maxZoom = 18 }: { layer: React.RefObject<any>, data: any, attempt: number, once?: boolean, fitKey?: string, maxZoom?: number }) => {
   const map = useMap();
   const fittedKey = React.useRef<string | null>(null);
   useEffect(() => {
     if (once && fittedKey.current === fitKey) return;
     const bounds = layer.current?.getBounds();
     if (bounds?.isValid()) {
-      map.fitBounds(bounds, { paddingTopLeft: [48, 96], paddingBottomRight: [48, 140], maxZoom: 18 });
+      map.fitBounds(bounds, { paddingTopLeft: [48, 96], paddingBottomRight: [48, 140], maxZoom });
       if (once) fittedKey.current = fitKey;
     }
   }, [layer, map, data, attempt, once, fitKey]);
@@ -836,7 +836,7 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
                 weight: 2,
               })}
             />}
-            {geoJsonData && <FitBounds layer={layer} data={geoJsonData} attempt={attempt} once={captureActive} fitKey={`${routeId ?? ''}-${url ?? ''}`} />}
+            {geoJsonData && <FitBounds layer={layer} data={geoJsonData} attempt={attempt} once={captureActive} fitKey={`${routeId ?? ''}-${url ?? ''}`} maxZoom={captureActive ? 15 : 18} />}
             {captureActive && capturePlan && captureStats && <>
               <CaptureMapEvents
                 key={`${routeId ?? ''}-${url ?? ''}-${targetMaxZoom}-${attempt}`}
@@ -905,8 +905,8 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
               <IconButton icon="refresh" size={20} style={styles.captureRefresh} disabled={!capturePlan} accessibilityLabel={i18n.t('offline_checking_cache')} onPress={() => void handleCaptureInspect()} />
             </View>
             <View style={styles.captureZoomRow}>
-              <Chip compact selected={targetMaxZoom === 15} disabled={!capturePlan} showSelectedCheck={false} onPress={() => setTargetMaxZoom(15)} style={styles.zoomChip} textStyle={styles.zoomChipText}>{i18n.t('offline_zoom_standard')}</Chip>
-              <Chip compact selected={targetMaxZoom === 16} disabled={!capturePlan} showSelectedCheck={false} onPress={() => setTargetMaxZoom(16)} style={styles.zoomChip} textStyle={styles.zoomChipText}>{i18n.t('offline_zoom_detail')}</Chip>
+              <Chip compact selected={targetMaxZoom === 15} disabled={!capturePlan} showSelectedCheck={false} onPress={() => setTargetMaxZoom(15)} style={[styles.zoomChip, { backgroundColor: targetMaxZoom === 15 ? theme.colors.primaryContainer : theme.colors.surfaceVariant, borderColor: targetMaxZoom === 15 ? theme.colors.primary : theme.colors.outlineVariant }]} textStyle={[styles.zoomChipText, { color: targetMaxZoom === 15 ? theme.colors.onPrimaryContainer : theme.colors.onSurfaceVariant, fontWeight: targetMaxZoom === 15 ? '700' : '500' }]}>{i18n.t('offline_zoom_standard')}</Chip>
+              <Chip compact selected={targetMaxZoom === 16} disabled={!capturePlan} showSelectedCheck={false} onPress={() => setTargetMaxZoom(16)} style={[styles.zoomChip, { backgroundColor: targetMaxZoom === 16 ? theme.colors.primaryContainer : theme.colors.surfaceVariant, borderColor: targetMaxZoom === 16 ? theme.colors.primary : theme.colors.outlineVariant }]} textStyle={[styles.zoomChipText, { color: targetMaxZoom === 16 ? theme.colors.onPrimaryContainer : theme.colors.onSurfaceVariant, fontWeight: targetMaxZoom === 16 ? '700' : '500' }]}>{i18n.t('offline_zoom_detail')}</Chip>
               <Surface style={[styles.currentZoomBadge, { backgroundColor: theme.colors.secondaryContainer }]}>
                 <Text variant="labelSmall" style={{ color: theme.colors.onSecondaryContainer }}>{i18n.t('offline_current_zoom', { zoom: currentZoom })}</Text>
               </Surface>
@@ -914,8 +914,10 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
             {captureStats ? <>
               <View style={styles.captureProgressRow}>
                 <Text variant="titleMedium" style={[styles.capturePercent, { color: theme.colors.onPrimaryContainer }]}>{captureStats.percent}%</Text>
-                <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>{captureStats.cached} / {captureStats.total}</Text>
-                <ProgressBar progress={captureStats.percent / 100} color={theme.colors.primary} style={styles.captureProgressBar} />
+                <View style={[styles.captureProgressTrack, { backgroundColor: theme.colors.surfaceVariant }]}>
+                  <ProgressBar progress={captureStats.percent / 100} color={theme.colors.primary} style={styles.captureProgressBar} />
+                </View>
+                <Text variant="bodySmall" numberOfLines={1} style={[styles.captureCount, { color: theme.colors.onSurfaceVariant }]}>{captureStats.cached} / {captureStats.total}</Text>
               </View>
               <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>{captureStats.hint}</Text>
             </> : <Text variant="bodySmall" style={{ color: theme.colors.error }}>{captureError || i18n.t('map_route_invalid')}</Text>}
@@ -1084,6 +1086,7 @@ const styles = StyleSheet.create({
   zoomChip: {
     marginHorizontal: 0,
     paddingHorizontal: 0,
+    borderWidth: 1,
   },
   zoomChipText: {
     fontSize: 12,
@@ -1104,10 +1107,21 @@ const styles = StyleSheet.create({
   capturePercent: {
     minWidth: 42,
     fontWeight: '700',
+    flexShrink: 0,
+  },
+  captureProgressTrack: {
+    flex: 1,
+    minWidth: 72,
+    height: 8,
+    borderRadius: 4,
+    overflow: 'hidden',
+  },
+  captureCount: {
+    flexShrink: 0,
   },
   captureProgressBar: {
-    flex: 1,
-    height: 7,
+    width: '100%',
+    height: 8,
     borderRadius: 4,
   },
   captureSavePositioner: {
