@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@mapbox/togeojson": "^0.16.2",
+    "@maplibre/maplibre-react-native": "^11.5.2",
     "@react-native-async-storage/async-storage": "2.2.0",
     "@react-native-community/datetimepicker": "8.4.4",
     "@react-native-community/slider": "^5.1.2",
