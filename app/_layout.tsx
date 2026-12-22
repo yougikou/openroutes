@@ -1,6 +1,10 @@
+import 'react-native-gesture-handler';
 import React, { useEffect } from 'react';
 import { Platform } from 'react-native';
 import { Stack, usePathname } from 'expo-router';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+import AppErrorBoundary from '../components/AppErrorBoundary';
 import { LanguageProvider } from '../components/i18n/LanguageContext';
 import { ThemeProvider } from '../components/ThemeContext';
 import { GA_MEASUREMENT_ID } from '../utils/analyticsConfig';
@@ -44,15 +48,21 @@ export default function RootLayout(): React.ReactElement {
   }, []);
 
   return (
-    <LanguageProvider>
-      <ThemeProvider>
-        <AnalyticsPageView />
-        <Stack screenOptions={{ headerShown: false }}>
-          <Stack.Screen name="index" />
-          <Stack.Screen name="app" />
-          <Stack.Screen name="view" />
-        </Stack>
-      </ThemeProvider>
-    </LanguageProvider>
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <SafeAreaProvider>
+        <AppErrorBoundary>
+          <LanguageProvider>
+            <ThemeProvider>
+              <AnalyticsPageView />
+              <Stack screenOptions={{ headerShown: false }}>
+                <Stack.Screen name="index" />
+                <Stack.Screen name="app" />
+                <Stack.Screen name="view" />
+              </Stack>
+            </ThemeProvider>
+          </LanguageProvider>
+        </AppErrorBoundary>
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }
