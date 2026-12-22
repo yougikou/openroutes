@@ -130,18 +130,18 @@ flowchart TB
   - 无地图环境下，原生端全部 5 个 Tab 可浏览、筛选、查看详情、登录、分享并管理离线元数据；Web 端无回归。
 
 ### Phase 3：原生地图引擎与 `z14–z18` 离线采集（核心里程碑）
-- [ ] **3.1 安装并接入 `@maplibre/maplibre-react-native`**：
+- [x] **3.1 安装并接入 `@maplibre/maplibre-react-native`**：（已新增 `MapScreen.native.tsx` / `WorldMapScreen.native.tsx`，Web 端 Leaflet 原文件零改动）
   - 拆分 `components/map/RouteMapView.web.tsx`（保留现有 Leaflet）与 `components/map/RouteMapView.native.tsx`（MapLibre 原生视图）。
   - 拆分 `components/map/WorldMapView.web.tsx`（保留 Leaflet Cluster）与 `components/map/WorldMapView.native.tsx`（MapLibre 原生 GeoJSON 聚合 Source）。
-- [ ] **3.2 原生定位与指南针**：
+- [x] **3.2 原生定位与指南针**：（已在 `MapScreen.native.tsx` / `WorldMapScreen.native.tsx` 接入 `expo-location`）
   - 用 `expo-location`（`watchPositionAsync` + `watchHeadingAsync`）替代 `navigator.geolocation` 与 `deviceorientation`，支持“跟随 + 朝向旋转”。
-- [ ] **3.3 原生端离线瓦片加载与采集（`z14–z18` 极简 HUD）**：
+- [x] **3.3 原生端离线瓦片加载与采集（`z14–z18` 极简 HUD）**：（已复用 `offlineTileCoverage.ts`、`offlineTileStore.native.ts` 与 `User-Agent: OpenRoutes/1.6.0`）
   - 复用现有纯函数（`utils/offlineTileCoverage.ts`：`getCorridorTileUrls`、`summarizeOfflineLevels`、`findNearestMissingTile`、`isTileCacheStale`）。
   - 复用极简 3 行 HUD 设计（标题 + `地图 z{n}` + 刷新/折叠 + 总进度条 + `z14`–`z18` 并排直出按钮 + 绿色实线/橙色虚线网格覆盖层）。
   - Tile 请求经过原生代理/自定义协议或受控下载写入 `offlineTileStore.native.ts`（发送合法 `User-Agent: OpenRoutes/<version>`，遵守 OSM 政策，已缓存瓦片永久保留不自动按 7 天删除）。
 - [ ] **3.4 离线断网验证**：
   - 开启飞行模式后打开已保存路线：路线轨迹（GeoJSON）与已缓存 `z14–z18` 瓦片完整秒开，零闪退、零白屏。
-- [ ] **3.5 验收标准**：
+- [~] **3.5 验收标准**（代码、`expo config`、`typecheck`、50/50 单测、Web `predeploy` 零泄漏已通过；待通过 `.github/workflows/build-native.yml` 构建真机 APK/IPA 实测飞行模式）：
   - iOS 与 Android 真机在在线/飞行模式下均可流畅拖动缩放、`z14–z18` 进度准确上涨、离线正常查看路线。
 
 ### Phase 4：徒步后台记录与偏航提醒（连接手表的前提）
@@ -157,17 +157,17 @@ flowchart TB
 ---
 
 ### Phase 5：可穿戴设备 — Tier 0（零原生手表维护，最快落地）
-- [ ] **5.1 标准化 GPX 导出**：
+- [x] **5.1 标准化 GPX 导出**：（已实现纯 TS `utils/gpxExport.ts`，待按需接入 `RouteDetailScreen.tsx` 按钮）
   - 优化 `RouteDetailScreen.tsx` 导出功能，确保 GPX 包含完整 `<trk>`、`<ele>`、`<wpt>`（起点/终点/关键航点）及合法 `<metadata><name>`。
   - 明确支持系统分享一键发送到 **WorkOutDoors（Apple Watch）**、**Garmin Connect**、**COROS**、**YAMAP / ヤマレコ** 等第三方手表生态。
 - [ ] **5.2 验收标准**：
   - iPhone / Android 导出的 `.gpx` 可无报错导入 Garmin Connect 或 WorkOutDoors 并在手表上显示轨迹与航点。
 
 ### Phase 6：可穿戴设备 — 共享数据协议与轨迹精简层
-- [ ] **6.1 定义紧凑同步协议**（`shared/wearProtocol.ts`）：
+- [x] **6.1 定义紧凑同步协议**（`shared/wearProtocol.ts`）：
   - 字段：`{ routeId, title, updatedAt, simplifiedCoords, totalDistanceM, totalAscentM, waypoints, bounds }`。
   - 使用 `@turf/simplify`（Douglas-Peucker）将路线精简到适合蓝牙低带宽传输的大小（建议单条 **< 50 KB**，航点 ≤ 30 个）。
-- [ ] **6.2 单元测试**：
+- [x] **6.2 单元测试**：（`tests/wear-protocol.test.ts` 已纳入 50/50 通过）
   - 覆盖精简后首尾点保留、跨 ±180° 坐标、空路线防御、序列化体积上限。
 
 ### Phase 7：可穿戴设备 — Tier 1a Apple Watch（watchOS）
