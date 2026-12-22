@@ -1,4 +1,5 @@
 import type { FeatureCollection } from 'geojson';
+import Constants from 'expo-constants';
 import { Directory, File, Paths } from 'expo-file-system';
 import { parseOsmTileCoords, tileCacheKey } from './offlineTileCoverage';
 import type { OfflineTile } from './offlineTileCoverage';
@@ -29,7 +30,7 @@ export const cacheOfflineTileFromUrl = async (tile: OfflineTile, signal?: AbortS
 
   const response = await fetch(url, {
     headers: {
-      'User-Agent': 'OpenRoutes/1.6.0',
+      'User-Agent': `OpenRoutes/${Constants.expoConfig?.version ?? '1.7.0'}`,
       Accept: 'image/png',
     },
     signal,
