@@ -12,8 +12,8 @@ import { readData } from '../apis/StorageAPI';
 import { convertBlobUrlToRawUrl, isRouteFilePendingArchive } from '../../utils/url';
 import { downloadFile } from '../../utils/FileHelper';
 import { createRouteFilename } from '../../utils/routeFilename';
+import { buildStandardGpx } from '../../utils/gpxExport';
 import type { FeatureCollection } from 'geojson';
-import togpx from 'togpx';
 import tokml from 'geojson-to-kml';
 import RoutePreview from '../RoutePreview';
 import { trackRouteOpen } from '../../utils/analytics';
@@ -156,7 +156,9 @@ export default function RouteDetailScreen() {
       const response = await fetch(convertBlobUrlToRawUrl(uri));
       if (!response.ok) throw new Error(`GeoJSON request failed (${response.status})`);
       const geojson = await response.json() as FeatureCollection;
-      const data = format === 'gpx' ? togpx(geojson) : tokml(geojson);
+      const data = format === 'gpx'
+        ? buildStandardGpx(geojson, { title: routeItem.title, description: routeItem.description })
+        : tokml(geojson);
       const filename = createRouteFilename(routeItem.number, routeItem.title, format);
       await downloadFile(data, filename, format === 'gpx' ? 'application/gpx+xml' : 'application/vnd.google-earth.kml+xml');
     } catch (error) {
