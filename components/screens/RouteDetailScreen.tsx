@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { View, ScrollView, StyleSheet, useWindowDimensions, Platform, Linking } from 'react-native';
+import { View, ScrollView, StyleSheet, useWindowDimensions, Linking } from 'react-native';
 import { Appbar, Text, Avatar, Button, Surface, Chip, Divider, useTheme, Portal, Snackbar } from 'react-native-paper';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import Head from 'expo-router/head';
@@ -300,7 +300,7 @@ export default function RouteDetailScreen() {
       {routeItem.geojson?.uri && (
         <View style={[styles.bottomActions, { backgroundColor: theme.colors.surface, borderTopColor: theme.colors.outlineVariant, paddingHorizontal: Math.max(16, Math.min(32, (width - 760) / 2)) }]}>
           <Button mode="contained" icon="map" style={{ flex: 1 }} contentStyle={{ minHeight: 48 }} onPress={handleViewMap}>{i18n.t('view_in_map')}</Button>
-          {Platform.OS === 'web' && <Button mode="outlined" icon="download" style={{ flex: 1 }} contentStyle={{ minHeight: 48 }} onPress={handleDownloadPress} disabled={isPendingArchive}>{i18n.t('offline_download_btn')}</Button>}
+          <Button mode="outlined" icon="download" style={{ flex: 1 }} contentStyle={{ minHeight: 48 }} onPress={handleDownloadPress} disabled={isPendingArchive}>{i18n.t('offline_download_btn')}</Button>
       </View>
       )}
 

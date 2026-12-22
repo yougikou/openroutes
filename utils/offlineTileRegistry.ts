@@ -1,8 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Platform } from 'react-native';
+import { deleteCachedTilesByUrls } from './offlineTileStore';
 
 const REGISTRY_KEY = 'offline_tile_urls_by_route';
-const TILE_CACHE_NAME = 'osm-tiles';
 
 type Registry = Record<string, string[]>;
 
@@ -89,17 +88,12 @@ const deleteUnreferencedTiles = async (
     for (const identity of urls) deletable.delete(identity);
   }
   const retained = tileUrls.length - deletable.size;
-  if (deletable.size === 0 || Platform.OS !== 'web' || typeof caches === 'undefined') {
+  if (deletable.size === 0) {
     return { deleted: 0, retained };
   }
 
   try {
-    const cache = await caches.open(TILE_CACHE_NAME);
-    let deleted = 0;
-    for (const request of await cache.keys()) {
-      const identity = cacheIdentity(request.url);
-      if (identity && deletable.has(identity) && await cache.delete(request)) deleted += 1;
-    }
+    const deleted = await deleteCachedTilesByUrls(deletable);
     return { deleted, retained };
   } catch (error) {
     console.warn('Could not remove unused offline map tiles:', error);

@@ -2,15 +2,23 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import { RouteIssue } from '../components/apis/GitHubAPI';
 import { convertBlobUrlToRawUrl } from './url';
-import { getCorridorTileUrls, isTileCacheStale, tileCacheKey } from './offlineTileCoverage';
+import { getCorridorTileUrls } from './offlineTileCoverage';
 import type { OfflineTile } from './offlineTileCoverage';
 import { removeOfflineTileRefs, replaceOfflineTileRefs } from './offlineTileRegistry';
 import type { FeatureCollection } from 'geojson';
+import {
+  deleteOfflineRouteGeoJson,
+  getOfflineRouteGeoJson,
+  inspectCachedTiles,
+  saveOfflineRouteGeoJson,
+} from './offlineTileStore';
+import type { InspectCachedTilesOptions, OfflineTileInspectResult } from './offlineTileStore';
+
+export { deleteOfflineRouteGeoJson, getOfflineRouteGeoJson, inspectCachedTiles, saveOfflineRouteGeoJson };
+export type { InspectCachedTilesOptions, OfflineTileInspectResult };
 
 const OFFLINE_MAPS_KEY = 'offline_maps_metadata';
 const TILE_LIMIT = 10000;
-const CACHE_NAME = 'osm-tiles';
-const ROUTE_DATA_CACHE_NAME = 'offline-route-data';
 
 export interface OfflineMap extends RouteIssue {
   savedAt: number;
@@ -29,11 +37,6 @@ export interface OfflineMapSaveOptions {
   maxZoom?: number;
   cachedUrls?: string[];
   totalSize?: number;
-}
-
-export interface InspectCachedTilesOptions {
-  includeSize?: boolean;
-  onProgress?: (current: number, total: number) => void;
 }
 
 // Initialize Leaflet
@@ -123,126 +126,10 @@ export const computeOfflineTilesForRoute = (
     }
 };
 
-// Cache Storage keys used for offline route data.
-const routeDataCacheRequest = (routeNumber: number): Request => {
-    const url = new URL(`/__openroutes/offline-route-data/${routeNumber}.json`, window.location.origin);
-    return new Request(url.toString());
-};
-
 const isFeatureCollection = (value: unknown): value is FeatureCollection => {
     return typeof value === 'object' && value !== null &&
         (value as { type?: unknown }).type === 'FeatureCollection' &&
         Array.isArray((value as { features?: unknown }).features);
-};
-
-/** Persist route geometry separately so saved maps still show the track offline. */
-export const saveOfflineRouteGeoJson = async (routeNumber: number, data: FeatureCollection): Promise<void> => {
-    if (!Number.isSafeInteger(routeNumber) || routeNumber < 1) {
-        throw new Error('A valid route number is required to save offline route data.');
-    }
-    if (Platform.OS !== 'web' || typeof caches === 'undefined' || typeof window === 'undefined') {
-        throw new Error('Offline route data is only supported in a web browser.');
-    }
-    const cache = await caches.open(ROUTE_DATA_CACHE_NAME);
-    await cache.put(
-        routeDataCacheRequest(routeNumber),
-        new Response(JSON.stringify(data), { headers: { 'Content-Type': 'application/geo+json' } }),
-    );
-};
-
-/** Read previously saved route geometry without contacting the network. */
-export const getOfflineRouteGeoJson = async (routeNumber: number): Promise<FeatureCollection | null> => {
-    if (Platform.OS !== 'web' || typeof caches === 'undefined' || typeof window === 'undefined' ||
-        !Number.isSafeInteger(routeNumber) || routeNumber < 1) return null;
-    try {
-        const cache = await caches.open(ROUTE_DATA_CACHE_NAME);
-        const response = await cache.match(routeDataCacheRequest(routeNumber));
-        if (!response) return null;
-        const data: unknown = await response.json();
-        return isFeatureCollection(data) ? data : null;
-    } catch (error) {
-        console.warn('Could not read saved offline route data:', error);
-        return null;
-    }
-};
-
-const deleteOfflineRouteGeoJson = async (routeNumber: number): Promise<void> => {
-    if (typeof caches === 'undefined' || typeof window === 'undefined') return;
-    const cache = await caches.open(ROUTE_DATA_CACHE_NAME);
-    await cache.delete(routeDataCacheRequest(routeNumber));
-};
-
-const isValidTileResponse = (response: Response): boolean => {
-    const contentType = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
-    return response.ok && !!contentType && contentType.startsWith('image/') && contentType !== 'image/svg+xml';
-};
-
-const hasNoStoreDirective = (response: Response): boolean => {
-    return /\bno-store\b/i.test(response.headers.get('cache-control') || '');
-};
-
-const findCachedTile = async (cache: Cache, url: string): Promise<{ response: Response; url: string; isStale: boolean } | null> => {
-    const canonical = new URL(url);
-    const hosts = ['tile.openstreetmap.org', 'a.tile.openstreetmap.org', 'b.tile.openstreetmap.org', 'c.tile.openstreetmap.org'];
-    for (const hostname of hosts) {
-        const candidate = new URL(canonical);
-        candidate.hostname = hostname;
-        const response = await cache.match(candidate.toString(), { ignoreSearch: true });
-        if (response && isValidTileResponse(response) && !hasNoStoreDirective(response)) {
-            return {
-                response,
-                url: candidate.toString(),
-                isStale: isTileCacheStale({
-                    cacheControl: response.headers.get('cache-control'),
-                    cachedAt: response.headers.get('x-openroutes-cached-at'),
-                }),
-            };
-        }
-    }
-    return null;
-};
-
-/** Inspect only Cache Storage; this function never requests tiles from the network. */
-export const inspectCachedTiles = async (
-    tiles: OfflineTile[],
-    options: InspectCachedTilesOptions = {},
-): Promise<{ cachedKeys: Set<string>; cachedUrls: string[]; totalSize: number; staleTileCount: number }> => {
-    if (Platform.OS !== 'web' || typeof caches === 'undefined') {
-        return { cachedKeys: new Set(), cachedUrls: [], totalSize: 0, staleTileCount: 0 };
-    }
-    const cache = await caches.open(CACHE_NAME);
-    const cachedKeys = new Set<string>();
-    const cachedUrls: string[] = [];
-    let totalSize = 0;
-    let staleTileCount = 0;
-    const batchSize = 32;
-    const batchCount = Math.ceil(tiles.length / batchSize);
-    let nextBatch = 0;
-    let inspectedCount = 0;
-    const inspectWorker = async () => {
-        while (nextBatch < batchCount) {
-            const offset = nextBatch * batchSize;
-            nextBatch += 1;
-            const batch = tiles.slice(offset, offset + batchSize);
-            const results = await Promise.all(batch.map(async tile => {
-                const cached = await findCachedTile(cache, tile.url);
-                if (!cached) return null;
-                const size = options.includeSize === false ? 0 : (await cached.response.blob()).size;
-                return { tile, url: cached.url, size, isStale: cached.isStale };
-            }));
-            for (const result of results) {
-                if (!result) continue;
-                cachedKeys.add(tileCacheKey(result.tile.z, result.tile.x, result.tile.y));
-                cachedUrls.push(result.url);
-                totalSize += result.size;
-                if (result.isStale) staleTileCount += 1;
-            }
-            inspectedCount += batch.length;
-            options.onProgress?.(inspectedCount, tiles.length);
-        }
-    };
-    await Promise.all(Array.from({ length: Math.min(4, batchCount) }, () => inspectWorker()));
-    return { cachedKeys, cachedUrls, totalSize, staleTileCount };
 };
 
 export const saveOfflineMap = async (
@@ -339,7 +226,7 @@ export const deleteOfflineMap = async (id: number): Promise<void> => {
         const newMaps = maps.filter(m => m.id !== id);
         await AsyncStorage.setItem(OFFLINE_MAPS_KEY, JSON.stringify(newMaps));
 
-        if (mapToDelete && Platform.OS === 'web') {
+        if (mapToDelete) {
             const cleanups = await Promise.allSettled([
                 deleteOfflineRouteGeoJson(mapToDelete.number),
                 removeOfflineTileRefs(mapToDelete.number),

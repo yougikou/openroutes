@@ -171,6 +171,31 @@ export function tileCacheKey(z: number, x: number, y: number): string {
   return `${z}/${x}/${y}`;
 }
 
+/** Parse and validate a standard OpenStreetMap XYZ tile URL. */
+export function parseOsmTileCoords(url: string): { z: number; x: number; y: number } | null {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:' ||
+        (parsed.hostname !== 'tile.openstreetmap.org' && !/^[abc]\.tile\.openstreetmap\.org$/.test(parsed.hostname))) {
+      return null;
+    }
+
+    const match = parsed.pathname.match(/^\/(\d+)\/(\d+)\/(\d+)\.png$/);
+    if (!match) return null;
+    const z = Number(match[1]);
+    const x = Number(match[2]);
+    const y = Number(match[3]);
+    if (!Number.isInteger(z) || z < 0 || z > 22) return null;
+    const maxCoordinate = 2 ** z - 1;
+    if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x > maxCoordinate || y > maxCoordinate) {
+      return null;
+    }
+    return { z, x, y };
+  } catch {
+    return null;
+  }
+}
+
 export interface OfflineTileCoverageOptions {
   minZoom: number;
   maxZoom: number;

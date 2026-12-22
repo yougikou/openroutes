@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { FeatureCollection, Geometry } from 'geojson';
 // @ts-expect-error TS5097: Node needs the explicit extension for native TypeScript tests.
-import { computeTileCacheExpiryMs, findNearestMissingTile, getCorridorTileUrls as tiles, isTileCacheStale, pickNextIncompleteLevel, summarizeOfflineLevels, tileBoundsLatLng, tileCacheKey } from '../utils/offlineTileCoverage.ts';
+import { computeTileCacheExpiryMs, findNearestMissingTile, getCorridorTileUrls as tiles, isTileCacheStale, parseOsmTileCoords, pickNextIncompleteLevel, summarizeOfflineLevels, tileBoundsLatLng, tileCacheKey } from '../utils/offlineTileCoverage.ts';
 
 const route = (geometry: Geometry): FeatureCollection => ({
   type: 'FeatureCollection', features: [{ type: 'Feature', properties: {}, geometry }],
@@ -95,6 +95,33 @@ test('tileBoundsLatLng protects tile matrix boundaries and rejects invalid zoom'
 
 test('tileCacheKey uses the zoom, x, y path format', () => {
   assert.equal(tileCacheKey(15, 16384, 10892), '15/16384/10892');
+});
+
+test('parseOsmTileCoords accepts canonical and a/b/c OSM tile URLs with query strings and fragments', () => {
+  assert.deepEqual(parseOsmTileCoords('https://tile.openstreetmap.org/12/2047/2048.png'), { z: 12, x: 2047, y: 2048 });
+  for (const subdomain of ['a', 'b', 'c']) {
+    assert.deepEqual(
+      parseOsmTileCoords(`https://${subdomain}.tile.openstreetmap.org/0/0/0.png?token=ignored#tile`),
+      { z: 0, x: 0, y: 0 },
+    );
+  }
+});
+
+test('parseOsmTileCoords rejects non-OSM URLs, invalid paths, and out-of-range tile coordinates', () => {
+  for (const url of [
+    'http://tile.openstreetmap.org/1/0/0.png',
+    'https://example.com/1/0/0.png',
+    'https://d.tile.openstreetmap.org/1/0/0.png',
+    'https://tile.openstreetmap.org/1/0/0.jpg',
+    'https://tile.openstreetmap.org/1/0/0.png/extra',
+    'https://tile.openstreetmap.org/1.5/0/0.png',
+    'https://tile.openstreetmap.org/23/0/0.png',
+    'https://tile.openstreetmap.org/1/2/0.png',
+    'https://tile.openstreetmap.org/1/0/2.png',
+    'not a URL',
+  ]) {
+    assert.equal(parseOsmTileCoords(url), null, url);
+  }
 });
 
 test('summarizeOfflineLevels orders levels and counts cached, remaining, percent, and completion', () => {

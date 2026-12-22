@@ -1,5 +1,5 @@
 import React, { useState, useCallback } from 'react';
-import { View, FlatList, StyleSheet, Platform, RefreshControl } from 'react-native';
+import { View, FlatList, StyleSheet, RefreshControl } from 'react-native';
 import { Appbar, List, IconButton, Text, useTheme, Divider, Button, Portal, Dialog } from 'react-native-paper';
 import { useRouter, useFocusEffect } from 'expo-router';
 import NoIndex from '../../../components/NoIndex';
@@ -28,9 +28,7 @@ export default function OfflineMapsScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      if (Platform.OS === 'web') {
-        loadMaps();
-      }
+      loadMaps();
     }, [])
   );
 
@@ -83,14 +81,6 @@ export default function OfflineMapsScreen() {
       )}
     />
   );
-
-  if (Platform.OS !== 'web') {
-      return (
-          <View style={[styles.container, { justifyContent: 'center', alignItems: 'center', backgroundColor: theme.colors.background }]}>
-              <Text>Offline maps are currently supported on Web only.</Text>
-          </View>
-      );
-  }
 
   return (
     <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
