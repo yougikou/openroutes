@@ -15,9 +15,24 @@
       "**/*"
     ],
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.yougikou.openroutes",
+      "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "OpenRoutes uses your location to show your position on trail maps and guide route navigation.",
+        "NSLocationAlwaysAndWhenInUseUsageDescription": "OpenRoutes uses background location during active hike recording to save your track and alert you if you leave the route.",
+        "NSPhotoLibraryUsageDescription": "OpenRoutes accesses your photos when you attach images to a shared route.",
+        "NSCameraUsageDescription": "OpenRoutes uses the camera when you take photos to attach to a shared route."
+      }
     },
     "android": {
+      "package": "com.yougikou.openroutes",
+      "permissions": [
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_BACKGROUND_LOCATION",
+        "FOREGROUND_SERVICE",
+        "FOREGROUND_SERVICE_LOCATION"
+      ],
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#ffffff"
@@ -52,7 +67,19 @@
     "plugins": [
       "expo-router",
       "@react-native-community/datetimepicker",
-      "expo-localization"
+      "expo-localization",
+      "expo-secure-store",
+      "expo-web-browser",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "OpenRoutes uses your location to show your position on trail maps and guide route navigation.",
+          "locationAlwaysAndWhenInUsePermission": "OpenRoutes uses background location during active hike recording to save your track and alert you if you leave the route.",
+          "isIosBackgroundLocationEnabled": true,
+          "isAndroidBackgroundLocationEnabled": true,
+          "isAndroidForegroundServiceEnabled": true
+        }
+      ]
     ],
     "scheme": "oproutes",
     "platforms": [
