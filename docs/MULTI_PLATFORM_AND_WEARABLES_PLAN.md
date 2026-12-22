@@ -145,13 +145,13 @@ flowchart TB
   - iOS 与 Android 真机在在线/飞行模式下均可流畅拖动缩放、`z14–z18` 进度准确上涨、离线正常查看路线。
 
 ### Phase 4：徒步后台记录与偏航提醒（连接手表的前提）
-- [ ] **4.1 后台 GPS 记录服务**：
+- [x] **4.1 后台 GPS 记录服务**：（已实现 `utils/hikeRecorder.native.ts` + `MapScreen.native.tsx` 控件，待真机 30 分钟实测）
   - 接入 `expo-task-manager` + `expo-location`（`startLocationUpdatesAsync` + iOS `showsBackgroundLocationIndicator` + Android 前台服务通知）。
   - 本地持久化当前记录点（防止系统杀进程丢失山行轨迹），支持暂停/继续/结束并转为 `ShareScreen` 草稿 GPX。
-- [ ] **4.2 实时计算引擎（纯 TS，可单测）**：
+- [x] **4.2 实时计算引擎（纯 TS，可单测）**：（已实现 `utils/hikeTracking.ts` + `tests/hike-tracking.test.ts`）
   - 复用 `@turf/turf` 实时计算：当前位置到路线最近距离（`pointToLineDistance`）、累计爬升、剩余距离、下一航点方位角。
   - 提供偏航阈值提醒（如偏离路线 >50m 触发本地震动/通知）。
-- [ ] **4.3 验收标准**：
+- [~] **4.3 验收标准**（代码与单测已通过；待 v1.8.0 真机 APK/IPA 除虫与 30 分钟锁屏徒步实测）：
   - 锁屏徒步测试 30 分钟以上持续记录轨迹不中断、耗电可控、偏航可触发震动提醒。
 
 ---
