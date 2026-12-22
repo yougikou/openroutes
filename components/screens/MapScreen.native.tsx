@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Pressable, StyleSheet, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { ActivityIndicator, Button, Dialog, FAB, IconButton, Portal, ProgressBar, Snackbar, Surface, Text, TextInput, useTheme } from 'react-native-paper';
+import { ActivityIndicator, Button, Chip, Dialog, FAB, IconButton, Portal, ProgressBar, Snackbar, Surface, Text, TextInput, useTheme } from 'react-native-paper';
 import { useRouter } from 'expo-router';
 import * as Location from 'expo-location';
 import { Directory, Paths } from 'expo-file-system';
@@ -21,6 +21,13 @@ import { fetchIssueById } from '../apis/GitHubAPI';
 import type { RouteIssue } from '../apis/GitHubAPI';
 import { readData } from '../apis/StorageAPI';
 import { trackRouteOpen } from '../../utils/analytics';
+import { buildWearRoutePayload } from '../../shared/wearProtocol';
+import { buildStandardGpx } from '../../utils/gpxExport';
+import { createRouteFilename } from '../../utils/routeFilename';
+import { downloadFile } from '../../utils/FileHelper';
+import { isHikeRecorderSupported, loadHikeRecorderState, pauseHikeRecording, resumeHikeRecording, startHikeRecording, stopHikeRecording } from '../../utils/hikeRecorder.native';
+import type { HikeRecorderState } from '../../utils/hikeRecorder';
+import { summarizeHikeTrack, trackPointsToGeoJson } from '../../utils/hikeTracking';
 
 const OSM_TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 const OSM_ATTRIBUTION = '© OpenStreetMap contributors';
@@ -174,6 +181,11 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
   const [location, setLocation] = useState<[number, number] | null>(null);
   const [cachingVisible, setCachingVisible] = useState(false);
   const [localTilesAvailable, setLocalTilesAvailable] = useState(false);
+  const [hikeState, setHikeState] = useState<HikeRecorderState>({
+    status: 'idle', startedAtMs: null, points: [], offRouteDistanceM: null, isOffRoute: false,
+  });
+  const [hikeNowMs, setHikeNowMs] = useState(Date.now());
+  const [hikeBusy, setHikeBusy] = useState(false);
 
   useEffect(() => {
     mounted.current = true;
@@ -183,6 +195,31 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
       locationSubscription.current?.remove();
     };
   }, []);
+
+  useEffect(() => {
+    if (mode === 'offline-capture' || !isHikeRecorderSupported()) return;
+    let cancelled = false;
+    const refreshHikeState = async () => {
+      try {
+        const state = await loadHikeRecorderState();
+        if (!cancelled) setHikeState(state);
+      } catch (stateError) {
+        console.warn('Could not load hike recorder state:', stateError);
+      }
+    };
+    void refreshHikeState();
+    const timer = setInterval(() => { void refreshHikeState(); }, 2_000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [mode]);
+
+  useEffect(() => {
+    if (hikeState.status !== 'recording') return;
+    const timer = setInterval(() => setHikeNowMs(Date.now()), 1_000);
+    return () => clearInterval(timer);
+  }, [hikeState.status]);
 
   useEffect(() => {
     let cancelled = false;
@@ -452,6 +489,71 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
     }
   };
 
+  const handleStartHikeRecording = async () => {
+    if (hikeBusy) return;
+    setHikeBusy(true);
+    try {
+      let activeRoutePayload = null;
+      if (validRouteId && geoJsonData) {
+        try {
+          activeRoutePayload = buildWearRoutePayload(numericRouteId, title || i18n.t('route_label'), geoJsonData);
+        } catch (payloadError) {
+          console.warn('Could not build the off-route reference for this hike:', payloadError);
+        }
+      }
+      setHikeState(await startHikeRecording(activeRoutePayload));
+    } catch (startError) {
+      const message = startError instanceof Error ? startError.message : '';
+      setSnackbar(message.includes('Background location permission')
+        ? i18n.t('hike_background_permission_required')
+        : message.includes('Location permission')
+          ? i18n.t('hike_location_permission_required')
+          : message || i18n.t('hike_start_error'));
+    } finally {
+      setHikeBusy(false);
+    }
+  };
+
+  const handlePauseOrResumeHike = async () => {
+    if (hikeBusy) return;
+    setHikeBusy(true);
+    try {
+      setHikeState(hikeState.status === 'recording'
+        ? await pauseHikeRecording()
+        : await resumeHikeRecording());
+    } catch (recordingError) {
+      const message = recordingError instanceof Error ? recordingError.message : '';
+      setSnackbar(message.includes('Background location permission')
+        ? i18n.t('hike_background_permission_required')
+        : message || i18n.t('hike_start_error'));
+    } finally {
+      setHikeBusy(false);
+    }
+  };
+
+  const handleStopHikeRecording = async () => {
+    if (hikeBusy) return;
+    setHikeBusy(true);
+    try {
+      const points = await stopHikeRecording();
+      setHikeState(await loadHikeRecorderState());
+      if (points.length < 2) {
+        setSnackbar(i18n.t('hike_export_minimum_points'));
+        return;
+      }
+      const exportTitle = `${title || i18n.t('hike_recording')} ${new Date().toLocaleDateString()}`;
+      const geojson = trackPointsToGeoJson(points, exportTitle);
+      const gpx = buildStandardGpx(geojson, { title: exportTitle });
+      await downloadFile(gpx, createRouteFilename(validRouteId ? numericRouteId : 0, exportTitle, 'gpx'), 'application/gpx+xml');
+      setSnackbar(i18n.t('hike_exported'));
+    } catch (stopError) {
+      console.warn('Could not finish or export hike recording:', stopError);
+      setSnackbar(stopError instanceof Error ? stopError.message : i18n.t('detail_export_error'));
+    } finally {
+      setHikeBusy(false);
+    }
+  };
+
   const zoomBy = (amount: number) => {
     const next = Math.max(0, Math.min(18, currentZoom + amount));
     cameraRef.current?.zoomTo(next, { duration: 220 });
@@ -476,6 +578,19 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
     : { type: 'FeatureCollection', features: [] };
   const captureBottom = Math.max(22, insets.bottom + 12);
   const captureStatsLabel = captureStats ? `(${captureStats.percent}%)` : '(0%)';
+  const hikeSummary = summarizeHikeTrack(hikeState.points);
+  const hikeElapsedEndMs = hikeState.status === 'recording'
+    ? hikeNowMs
+    : hikeState.points[hikeState.points.length - 1]?.timestampMs ?? hikeState.startedAtMs ?? hikeNowMs;
+  const hikeElapsedMs = hikeState.startedAtMs === null ? 0 : Math.max(0, hikeElapsedEndMs - hikeState.startedAtMs);
+  const hikeElapsedLabel = [
+    Math.floor(hikeElapsedMs / 3_600_000),
+    Math.floor((hikeElapsedMs % 3_600_000) / 60_000),
+    Math.floor((hikeElapsedMs % 60_000) / 1_000),
+  ].map(value => String(value).padStart(2, '0')).join(':');
+  const hikeDistanceLabel = hikeSummary.distanceM < 1_000
+    ? `${Math.round(hikeSummary.distanceM)} m`
+    : `${(hikeSummary.distanceM / 1_000).toFixed(2)} km`;
 
   return (
     <View style={styles.container}>
@@ -562,6 +677,38 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
         </>
       )}
 
+      {mode !== 'offline-capture' && isHikeRecorderSupported() && (
+        <Surface style={[styles.hikeHud, { bottom: Math.max(16, insets.bottom + 12), backgroundColor: theme.colors.surface }]} elevation={3}>
+          <View style={styles.hikeHudHeader}>
+            <Text variant="titleSmall" style={styles.hikeHudTitle}>{i18n.t('hike_recording')}</Text>
+            {hikeState.isOffRoute && (
+              <Chip compact icon="alert" style={styles.offRouteChip} textStyle={styles.offRouteChipText}>
+                {i18n.t('hike_off_route', { distance: Math.round(hikeState.offRouteDistanceM ?? 0) })}
+              </Chip>
+            )}
+          </View>
+          {hikeState.status === 'idle' ? (
+            <Button mode="contained" compact icon="record-circle-outline" loading={hikeBusy} disabled={hikeBusy} onPress={() => void handleStartHikeRecording()}>
+              {i18n.t('hike_start')}
+            </Button>
+          ) : (
+            <>
+              <Text variant="labelMedium" style={styles.hikeStats}>
+                {hikeElapsedLabel} · {hikeDistanceLabel} · {i18n.t('hike_points', { count: hikeSummary.pointCount })}
+              </Text>
+              <View style={styles.hikeButtons}>
+                <Button mode="outlined" compact icon={hikeState.status === 'recording' ? 'pause' : 'play'} loading={hikeBusy} disabled={hikeBusy} onPress={() => void handlePauseOrResumeHike()}>
+                  {hikeState.status === 'recording' ? i18n.t('hike_pause') : i18n.t('hike_resume')}
+                </Button>
+                <Button mode="contained" compact icon="stop" disabled={hikeBusy} onPress={() => void handleStopHikeRecording()}>
+                  {i18n.t('hike_stop')}
+                </Button>
+              </View>
+            </>
+          )}
+        </Surface>
+      )}
+
       {isOfflineFallback && <Surface style={[styles.fallbackBanner, { top: insets.top + 68, backgroundColor: theme.colors.surface }]}><Text variant="labelMedium">{i18n.t('map_offline_fallback', { defaultValue: 'Using the saved offline route.' })}</Text></Surface>}
       {error ? <Snackbar visible onDismiss={() => setError(null)}>{error}</Snackbar> : null}
       {snackbar ? <Snackbar visible onDismiss={() => setSnackbar('')} action={snackbar.includes('已保存') ? { label: '查看离线地图', onPress: () => router.push('/app/offline') } : undefined}>{snackbar}</Snackbar> : null}
@@ -601,6 +748,13 @@ const styles = StyleSheet.create({
   captureActions: { position: 'absolute', right: 10, zIndex: 8, flexDirection: 'row', alignItems: 'center', gap: 2 },
   saveButton: { position: 'absolute', left: 16, right: 16, zIndex: 8 },
   fallbackBanner: { position: 'absolute', left: 80, right: 80, padding: 10, borderRadius: 10, alignItems: 'center' },
+  hikeHud: { position: 'absolute', left: 12, right: 12, paddingHorizontal: 12, paddingVertical: 9, borderRadius: 14, zIndex: 8 },
+  hikeHudHeader: { minHeight: 30, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  hikeHudTitle: { flex: 1 },
+  hikeStats: { marginTop: 1, marginBottom: 6 },
+  hikeButtons: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8 },
+  offRouteChip: { backgroundColor: '#ffe4dc', maxWidth: '72%' },
+  offRouteChipText: { color: '#8a280e' },
   partialWarning: { marginTop: spacing.sm },
 });
 
