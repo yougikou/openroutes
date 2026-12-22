@@ -1,10 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { View, StyleSheet, useWindowDimensions, ScrollView, ActivityIndicator, Linking, Platform } from 'react-native';
+import { View, StyleSheet, useWindowDimensions, ScrollView, ActivityIndicator, Platform } from 'react-native';
 import { List, useTheme, Surface, Text, Button, Divider, Avatar, Banner, Portal, Dialog, Paragraph } from 'react-native-paper';
 import { useRouter, useLocalSearchParams } from 'expo-router';
+import * as Linking from 'expo-linking';
+import * as WebBrowser from 'expo-web-browser';
 import i18n from '../i18n/i18n';
 import { readData, deleteData } from '../apis/StorageAPI';
 import { exchangeToken } from '../apis/GitHubAPI';
+import { createOAuthState, parseOAuthCallback } from '../../utils/oauthParams';
 import Redirector from '../Redirector';
 import { useLanguage } from '../i18n/LanguageContext';
 import { SUPPORTED_LANGUAGES } from '../i18n/supportedLanguages';
@@ -48,6 +51,15 @@ const SettingScreen = (): React.ReactElement => {
   const [isRefreshingApp, setIsRefreshingApp] = useState(false);
 
   const updateAvailable = latestVersion !== null && compareVersions(latestVersion, APP_VERSION) === 1;
+
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    try {
+      WebBrowser.maybeCompleteAuthSession();
+    } catch (error) {
+      console.warn('Could not complete the previous authentication session:', error);
+    }
+  }, []);
 
   useEffect(() => {
     if (Platform.OS !== 'web') return;
@@ -106,20 +118,49 @@ const SettingScreen = (): React.ReactElement => {
     window.location.replace(refreshUrl.toString());
   };
 
-  const handleConnect = () => {
+  const handleConnect = async () => {
     if (!GITHUB_CLIENT_ID || !process.env.EXPO_PUBLIC_GITHUB_AUTH_WORKER_URL?.trim()) {
       setErrorMsg('GitHub authentication is not configured. Set EXPO_PUBLIC_GITHUB_CLIENT_ID and EXPO_PUBLIC_GITHUB_AUTH_WORKER_URL.');
       return;
     }
-    // Self-contained Auth Flow:
-    // Open GitHub Authorize URL. We omit redirect_uri to let GitHub use the default registered callback,
-    // which should be this Settings page (as per user instructions).
-    // This avoids mismatch errors with the Worker which does not send redirect_uri during exchange.
-    const authUrl = `https://github.com/login/oauth/authorize?client_id=${GITHUB_CLIENT_ID}&scope=identity%20public_repo`;
     if (Platform.OS === 'web') {
+      // Self-contained Auth Flow:
+      // Open GitHub Authorize URL. We omit redirect_uri to let GitHub use the default registered callback,
+      // which should be this Settings page (as per user instructions).
+      // This avoids mismatch errors with the Worker which does not send redirect_uri during exchange.
+      const authUrl = `https://github.com/login/oauth/authorize?client_id=${GITHUB_CLIENT_ID}&scope=identity%20public_repo`;
       window.location.href = authUrl;
-    } else {
-      Linking.openURL(authUrl);
+      return;
+    }
+
+    const state = createOAuthState();
+    const redirectUri = Linking.createURL('app/githubauth');
+    const authUrl = `https://github.com/login/oauth/authorize?client_id=${encodeURIComponent(GITHUB_CLIENT_ID)}&scope=identity%20public_repo&redirect_uri=${encodeURIComponent(redirectUri)}&state=${encodeURIComponent(state)}`;
+    setIsExchanging(true);
+    setErrorMsg(null);
+
+    try {
+      const result = await WebBrowser.openAuthSessionAsync(authUrl, redirectUri);
+      if (result.type === 'success' && result.url) {
+        const callback = parseOAuthCallback(result.url, state);
+        if ('error' in callback) {
+          setErrorMsg(callback.error);
+          return;
+        }
+
+        await exchangeToken(callback.code);
+        const token = await readData('github_access_token');
+        if (token) {
+          setGithubToken(token);
+        } else {
+          setErrorMsg('Failed to retrieve token.');
+        }
+      }
+    } catch (error) {
+      console.error('Error connecting to GitHub:', error);
+      setErrorMsg(error instanceof Error ? error.message : 'Failed to connect to GitHub.');
+    } finally {
+      setIsExchanging(false);
     }
   };
 

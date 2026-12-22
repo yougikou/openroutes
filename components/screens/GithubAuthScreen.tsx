@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { Platform, View } from 'react-native';
 import { useRoute } from '@react-navigation/native';
 import { useRouter } from 'expo-router';
 import { Text, Button } from 'react-native-paper';
@@ -17,6 +17,7 @@ const GithubAuthScreen = (): React.ReactElement => {
   const router = useRouter();
   const route = useRoute();
   const [tokenStatus, setTokenStatus] = useState<TokenStatus>('checking');
+  const nativeCodeHandled = useRef<string | null>(null);
 
   useEffect(() => {
     const retrieveToken = async () => {
@@ -24,6 +25,10 @@ const GithubAuthScreen = (): React.ReactElement => {
         const params = (route.params ?? {}) as RouteParams;
         const code = params.code ?? null;
         if (code) {
+          if (Platform.OS !== 'web') {
+            if (nativeCodeHandled.current === code) return;
+            nativeCodeHandled.current = code;
+          }
           await exchangeToken(code);
           router.replace('/app/(tabs)/setting');
         } else {
@@ -52,9 +57,13 @@ const GithubAuthScreen = (): React.ReactElement => {
       <Button
         mode="elevated"
         onPress={() => {
-          if (typeof window !== 'undefined') {
-            window.close();
+          if (Platform.OS === 'web') {
+            if (typeof window !== 'undefined') {
+              window.close();
+            }
+            return;
           }
+          router.replace('/app/(tabs)/setting');
         }}
       >
         Close
