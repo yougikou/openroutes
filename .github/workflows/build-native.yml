@@ -1,0 +1,301 @@
+name: Build Native Apps (Android & iOS)
+
+# Once an Apple Developer account is added, signed TestFlight/App Store/WatchOS
+# builds can use APPLE_CERT_P12_BASE64, APPLE_CERT_PASSWORD, and
+# APPLE_PROVISIONING_PROFILE_BASE64 from GitHub Secrets.
+# This workflow currently produces unsigned iOS artifacts without an Apple account.
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: 'Target platform to build'
+        required: true
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - android
+          - ios
+      ios_mode:
+        description: 'iOS artifact mode (no paid Apple Developer account needed)'
+        required: true
+        default: 'unsigned-ipa'
+        type: choice
+        options:
+          - unsigned-ipa
+          - simulator
+  push:
+    tags:
+      - 'v*-native'
+
+permissions:
+  contents: read
+
+jobs:
+  android-apk:
+    if: github.event_name == 'push' || inputs.platform == 'all' || inputs.platform == 'android'
+    runs-on: ubuntu-latest
+    env:
+      EXPO_PUBLIC_GITHUB_OWNER: ${{ secrets.EXPO_PUBLIC_GITHUB_OWNER || '' }}
+      EXPO_PUBLIC_GITHUB_REPO: ${{ secrets.EXPO_PUBLIC_GITHUB_REPO || '' }}
+      EXPO_PUBLIC_GA_MEASUREMENT_ID: ${{ vars.EXPO_PUBLIC_GA_MEASUREMENT_ID || 'G-1HTJ05548S' }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Configure public OAuth settings
+        env:
+          CONFIGURED_CLIENT_ID: ${{ vars.EXPO_PUBLIC_GITHUB_CLIENT_ID || secrets.EXPO_PUBLIC_GITHUB_CLIENT_ID || '' }}
+          CONFIGURED_WORKER_URL: ${{ vars.EXPO_PUBLIC_GITHUB_AUTH_WORKER_URL || secrets.EXPO_PUBLIC_GITHUB_AUTH_WORKER_URL || '' }}
+        run: |
+          set -euo pipefail
+          if [ -n "$CONFIGURED_CLIENT_ID" ]; then
+            printf 'EXPO_PUBLIC_GITHUB_CLIENT_ID=%s\n' "$CONFIGURED_CLIENT_ID" >> "$GITHUB_ENV"
+          fi
+          if [ -n "$CONFIGURED_WORKER_URL" ]; then
+            printf 'EXPO_PUBLIC_GITHUB_AUTH_WORKER_URL=%s\n' "$CONFIGURED_WORKER_URL" >> "$GITHUB_ENV"
+          fi
+
+      - name: Generate Android native project
+        run: npx expo prebuild --platform android --non-interactive
+
+      - name: Cache Gradle files
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('android/**/*.gradle*', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
+      - name: Build installable Android release APK
+        id: android-build
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          KEYSTORE_PATH="$RUNNER_TEMP/ci-test.keystore"
+          trap 'rm -f "$KEYSTORE_PATH"' EXIT
+
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && \
+             [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && \
+             [ -n "$ANDROID_KEY_ALIAS" ] && \
+             [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            KEYSTORE_PATH="$RUNNER_TEMP/release.keystore"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+            chmod 600 "$KEYSTORE_PATH"
+            ./gradlew -p android assembleRelease \
+              "-Pandroid.injected.signing.store.file=$KEYSTORE_PATH" \
+              "-Pandroid.injected.signing.store.password=$ANDROID_KEYSTORE_PASSWORD" \
+              "-Pandroid.injected.signing.key.alias=$ANDROID_KEY_ALIAS" \
+              "-Pandroid.injected.signing.key.password=$ANDROID_KEY_PASSWORD"
+            printf 'release_signed=true\n' >> "$GITHUB_OUTPUT"
+            printf '%s\n' 'Built with the configured Android release signing secrets.' 'Set ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD in GitHub Secrets to enable production signing.' >> "$GITHUB_STEP_SUMMARY"
+          else
+            KEYSTORE_PATH="$RUNNER_TEMP/ci-test.keystore"
+            keytool -genkeypair -noprompt \
+              -keystore "$KEYSTORE_PATH" \
+              -storepass android \
+              -alias ci-test \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname 'CN=OpenRoutes CI Test, OU=CI, O=OpenRoutes, L=Unknown, ST=Unknown, C=US'
+            ./gradlew -p android assembleRelease \
+              "-Pandroid.injected.signing.store.file=$KEYSTORE_PATH" \
+              -Pandroid.injected.signing.store.password=android \
+              -Pandroid.injected.signing.key.alias=ci-test \
+              -Pandroid.injected.signing.key.password=android
+            {
+              printf 'release_signed=false\n' >> "$GITHUB_OUTPUT"
+              printf '%s\n' 'Built with an ephemeral CI test keystore; this APK is for testing and must not be used as a Play Store release.'
+              printf '%s\n' 'Set ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD together in GitHub Secrets to enable production signing.'
+              if [ -n "$ANDROID_KEYSTORE_BASE64$ANDROID_KEYSTORE_PASSWORD$ANDROID_KEY_ALIAS$ANDROID_KEY_PASSWORD" ]; then
+                printf '%s\n' 'Some Android signing secrets were present, but the full set was not configured; the CI test keystore was used.'
+              fi
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload signed Android release APK
+        if: steps.android-build.outputs.release_signed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: openroutes-android-release
+          path: android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload CI test-signed Android APK
+        if: steps.android-build.outputs.release_signed != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: openroutes-android-apk
+          path: android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  ios-build:
+    if: github.event_name == 'push' || inputs.platform == 'all' || inputs.platform == 'ios'
+    runs-on: macos-15
+    env:
+      EXPO_PUBLIC_GITHUB_OWNER: ${{ secrets.EXPO_PUBLIC_GITHUB_OWNER || '' }}
+      EXPO_PUBLIC_GITHUB_REPO: ${{ secrets.EXPO_PUBLIC_GITHUB_REPO || '' }}
+      EXPO_PUBLIC_GA_MEASUREMENT_ID: ${{ vars.EXPO_PUBLIC_GA_MEASUREMENT_ID || 'G-1HTJ05548S' }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Configure public OAuth settings
+        env:
+          CONFIGURED_CLIENT_ID: ${{ vars.EXPO_PUBLIC_GITHUB_CLIENT_ID || secrets.EXPO_PUBLIC_GITHUB_CLIENT_ID || '' }}
+          CONFIGURED_WORKER_URL: ${{ vars.EXPO_PUBLIC_GITHUB_AUTH_WORKER_URL || secrets.EXPO_PUBLIC_GITHUB_AUTH_WORKER_URL || '' }}
+        run: |
+          set -euo pipefail
+          if [ -n "$CONFIGURED_CLIENT_ID" ]; then
+            printf 'EXPO_PUBLIC_GITHUB_CLIENT_ID=%s\n' "$CONFIGURED_CLIENT_ID" >> "$GITHUB_ENV"
+          fi
+          if [ -n "$CONFIGURED_WORKER_URL" ]; then
+            printf 'EXPO_PUBLIC_GITHUB_AUTH_WORKER_URL=%s\n' "$CONFIGURED_WORKER_URL" >> "$GITHUB_ENV"
+          fi
+
+      - name: Generate iOS native project
+        run: npx expo prebuild --platform ios --non-interactive
+
+      - name: Cache CocoaPods
+        uses: actions/cache@v4
+        with:
+          path: ios/Pods
+          key: ${{ runner.os }}-pods-${{ hashFiles('ios/Podfile.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-pods-
+
+      - name: Install CocoaPods dependencies
+        working-directory: ios
+        run: pod install --repo-update
+
+      - name: Detect iOS workspace and scheme
+        id: ios-project
+        run: |
+          set -euo pipefail
+          WORKSPACE="$(find ios -maxdepth 1 -type d -name '*.xcworkspace' -print -quit)"
+          if [ -z "$WORKSPACE" ]; then
+            echo 'No generated Xcode workspace found.' >&2
+            exit 1
+          fi
+          SCHEME="$(xcodebuild -list -json -workspace "$WORKSPACE" | ruby -rjson -e '
+            workspace = File.basename(ARGV.fetch(0), ".xcworkspace")
+            data = JSON.parse(STDIN.read)
+            schemes = data.dig("workspace", "schemes") || []
+            selected = schemes.find { |scheme| scheme.casecmp?(workspace) } || schemes.find { |scheme| !scheme.start_with?("Pods-") }
+            abort "No app scheme found in #{ARGV.fetch(0)}" unless selected
+            puts selected
+          ' "$WORKSPACE")"
+          printf 'workspace=%s\n' "$WORKSPACE" >> "$GITHUB_OUTPUT"
+          printf 'scheme=%s\n' "$SCHEME" >> "$GITHUB_OUTPUT"
+
+      - name: Build and package iOS artifact
+        env:
+          IOS_MODE: ${{ inputs.ios_mode || 'unsigned-ipa' }}
+          IOS_WORKSPACE: ${{ steps.ios-project.outputs.workspace }}
+          IOS_SCHEME: ${{ steps.ios-project.outputs.scheme }}
+        run: |
+          set -euo pipefail
+          if [ "$IOS_MODE" = 'simulator' ]; then
+            xcodebuild \
+              -workspace "$IOS_WORKSPACE" \
+              -scheme "$IOS_SCHEME" \
+              -configuration Release \
+              -sdk iphonesimulator \
+              -destination 'generic/platform=iOS Simulator' \
+              -derivedDataPath "$RUNNER_TEMP/ios-dd" \
+              build \
+              CODE_SIGNING_ALLOWED=NO
+            APP_PATH="$(find "$RUNNER_TEMP/ios-dd/Build/Products/Release-iphonesimulator" -maxdepth 2 -type d -name '*.app' -print -quit)"
+            if [ -z "$APP_PATH" ]; then
+              echo 'No simulator .app bundle was produced.' >&2
+              exit 1
+            fi
+            ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "$RUNNER_TEMP/OpenRoutes-ios-simulator.zip"
+            printf '%s\n' 'Built an unsigned iOS Simulator app bundle.' >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$IOS_MODE" = 'unsigned-ipa' ]; then
+            xcodebuild \
+              -workspace "$IOS_WORKSPACE" \
+              -scheme "$IOS_SCHEME" \
+              -configuration Release \
+              -sdk iphoneos \
+              -destination 'generic/platform=iOS' \
+              -derivedDataPath "$RUNNER_TEMP/ios-dd" \
+              build \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO
+            APP_PATH="$(find "$RUNNER_TEMP/ios-dd/Build/Products/Release-iphoneos" -maxdepth 2 -type d -name '*.app' -print -quit)"
+            if [ -z "$APP_PATH" ]; then
+              echo 'No device .app bundle was produced.' >&2
+              exit 1
+            fi
+            IPA_DIR="$RUNNER_TEMP/unsigned-ipa"
+            mkdir -p "$IPA_DIR/Payload"
+            ditto "$APP_PATH" "$IPA_DIR/Payload/$(basename "$APP_PATH")"
+            (cd "$IPA_DIR" && zip -qry "$RUNNER_TEMP/OpenRoutes-unsigned.ipa" Payload)
+            {
+              printf '%s\n' 'Built an unsigned iOS IPA. Install through AltStore or Sideloadly, or re-sign it with a paid Apple Developer certificate.'
+              printf '%s\n' 'Future signed TestFlight/App Store/WatchOS builds need APPLE_CERT_P12_BASE64, APPLE_CERT_PASSWORD, and APPLE_PROVISIONING_PROFILE_BASE64 GitHub Secrets plus a signing export step.'
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Unsupported iOS mode: $IOS_MODE" >&2
+            exit 1
+          fi
+
+      - name: Upload iOS simulator artifact
+        if: inputs.ios_mode == 'simulator'
+        uses: actions/upload-artifact@v4
+        with:
+          name: openroutes-ios-simulator
+          path: ${{ runner.temp }}/OpenRoutes-ios-simulator.zip
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload unsigned iOS IPA
+        if: inputs.ios_mode != 'simulator'
+        uses: actions/upload-artifact@v4
+        with:
+          name: openroutes-ios-unsigned-ipa
+          path: ${{ runner.temp }}/OpenRoutes-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14
