@@ -74,6 +74,18 @@ jobs:
             printf 'EXPO_PUBLIC_GITHUB_AUTH_WORKER_URL=%s\n' "$CONFIGURED_WORKER_URL" >> "$GITHUB_ENV"
           fi
 
+      - name: Strip Web-only baseUrl for native build
+        run: |
+          node -e '
+            const fs = require("fs");
+            const cfg = JSON.parse(fs.readFileSync("app.json", "utf8"));
+            if (cfg.expo && cfg.expo.experiments) {
+              delete cfg.expo.experiments.baseUrl;
+              if (Object.keys(cfg.expo.experiments).length === 0) delete cfg.expo.experiments;
+            }
+            fs.writeFileSync("app.json", JSON.stringify(cfg, null, 2) + "\n");
+          '
+
       - name: Generate Android native project
         run: npx expo prebuild --platform android --non-interactive
 
@@ -108,7 +120,8 @@ jobs:
             KEYSTORE_PATH="$RUNNER_TEMP/release.keystore"
             printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
             chmod 600 "$KEYSTORE_PATH"
-            ./gradlew -p android assembleRelease \
+            chmod +x android/gradlew
+            ./android/gradlew -p android assembleRelease \
               "-Pandroid.injected.signing.store.file=$KEYSTORE_PATH" \
               "-Pandroid.injected.signing.store.password=$ANDROID_KEYSTORE_PASSWORD" \
               "-Pandroid.injected.signing.key.alias=$ANDROID_KEY_ALIAS" \
@@ -126,7 +139,8 @@ jobs:
               -keysize 2048 \
               -validity 10000 \
               -dname 'CN=OpenRoutes CI Test, OU=CI, O=OpenRoutes, L=Unknown, ST=Unknown, C=US'
-            ./gradlew -p android assembleRelease \
+            chmod +x android/gradlew
+            ./android/gradlew -p android assembleRelease \
               "-Pandroid.injected.signing.store.file=$KEYSTORE_PATH" \
               -Pandroid.injected.signing.store.password=android \
               -Pandroid.injected.signing.key.alias=ci-test \
@@ -193,6 +207,18 @@ jobs:
           if [ -n "$CONFIGURED_WORKER_URL" ]; then
             printf 'EXPO_PUBLIC_GITHUB_AUTH_WORKER_URL=%s\n' "$CONFIGURED_WORKER_URL" >> "$GITHUB_ENV"
           fi
+
+      - name: Strip Web-only baseUrl for native build
+        run: |
+          node -e '
+            const fs = require("fs");
+            const cfg = JSON.parse(fs.readFileSync("app.json", "utf8"));
+            if (cfg.expo && cfg.expo.experiments) {
+              delete cfg.expo.experiments.baseUrl;
+              if (Object.keys(cfg.expo.experiments).length === 0) delete cfg.expo.experiments;
+            }
+            fs.writeFileSync("app.json", JSON.stringify(cfg, null, 2) + "\n");
+          '
 
       - name: Generate iOS native project
         run: npx expo prebuild --platform ios --non-interactive
