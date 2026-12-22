@@ -332,3 +332,74 @@ jobs:
           path: ${{ runner.temp }}/OpenRoutes-unsigned.ipa
           if-no-files-found: error
           retention-days: 14
+
+  publish-release:
+    needs: [android-apk, ios-build]
+    if: always() && (needs.android-apk.result == 'success' || needs.ios-build.result == 'success')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Download built artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: ${{ runner.temp }}/native-artifacts
+
+      - name: Publish or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            TAG="${{ github.ref_name }}"
+            VERSION="${TAG#v}"
+          else
+            VERSION="$(node -p "require('./package.json').version")"
+            TAG="v${VERSION}"
+          fi
+
+          STAGE_DIR="$RUNNER_TEMP/release-assets"
+          mkdir -p "$STAGE_DIR"
+          ASSETS=()
+
+          APK="$(find "$RUNNER_TEMP/native-artifacts" -type f -name '*.apk' -print -quit || true)"
+          if [ -n "$APK" ]; then
+            TARGET="$STAGE_DIR/OpenRoutes-${VERSION}-android.apk"
+            cp "$APK" "$TARGET"
+            ASSETS+=("$TARGET")
+          fi
+
+          IPA="$(find "$RUNNER_TEMP/native-artifacts" -type f -name '*.ipa' -print -quit || true)"
+          if [ -n "$IPA" ]; then
+            TARGET="$STAGE_DIR/OpenRoutes-${VERSION}-ios-unsigned.ipa"
+            cp "$IPA" "$TARGET"
+            ASSETS+=("$TARGET")
+          fi
+
+          SIM_ZIP="$(find "$RUNNER_TEMP/native-artifacts" -type f -name 'OpenRoutes-ios-simulator.zip' -print -quit || true)"
+          if [ -n "$SIM_ZIP" ]; then
+            TARGET="$STAGE_DIR/OpenRoutes-${VERSION}-ios-simulator.zip"
+            cp "$SIM_ZIP" "$TARGET"
+            ASSETS+=("$TARGET")
+          fi
+
+          if [ "${#ASSETS[@]}" -eq 0 ]; then
+            echo "No APK/IPA/simulator artifacts found to publish." >&2
+            exit 1
+          fi
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber
+          else
+            gh release create "$TAG" "${ASSETS[@]}" \
+              --target "${{ github.sha }}" \
+              --prerelease \
+              --title "OpenRoutes ${TAG} (Android & iOS)" \
+              --notes "Automated native build from GitHub Actions run ${{ github.run_id }} (${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})."
+          fi
