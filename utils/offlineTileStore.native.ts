@@ -18,6 +18,35 @@ const routeDataFile = (routeNumber: number): File =>
 const tileFile = (z: number, x: number, y: number): File =>
   new File(Paths.document, TILE_DIRECTORY, String(z), String(x), `${y}.png`);
 
+/** Download one explicitly requested OSM tile into the permanent native tile cache. */
+export const cacheOfflineTileFromUrl = async (tile: OfflineTile, signal?: AbortSignal): Promise<string> => {
+  if (!isValidTileCoordinates(tile.z, tile.x, tile.y)) {
+    throw new Error('Invalid OpenStreetMap tile coordinates.');
+  }
+  const url = `https://tile.openstreetmap.org/${tile.z}/${tile.x}/${tile.y}.png`;
+  const file = tileFile(tile.z, tile.x, tile.y);
+  if (file.exists) return url;
+
+  const response = await fetch(url, {
+    headers: {
+      'User-Agent': 'OpenRoutes/1.6.0',
+      Accept: 'image/png',
+    },
+    signal,
+  });
+  if (!response.ok) throw new Error(`Tile request failed with status ${response.status}.`);
+  const contentType = response.headers.get('content-type') ?? '';
+  if (contentType && !contentType.toLowerCase().includes('image/png')) {
+    throw new Error('The tile server returned a non-PNG response.');
+  }
+
+  const directory = new Directory(Paths.document, TILE_DIRECTORY, String(tile.z), String(tile.x));
+  directory.create({ intermediates: true, idempotent: true });
+  file.create({ intermediates: true, overwrite: true });
+  file.write(new Uint8Array(await response.arrayBuffer()));
+  return url;
+};
+
 const isFeatureCollection = (value: unknown): value is FeatureCollection => {
   return typeof value === 'object' && value !== null &&
     (value as { type?: unknown }).type === 'FeatureCollection' &&
