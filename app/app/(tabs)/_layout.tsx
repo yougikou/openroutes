@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Platform, useWindowDimensions, View } from 'react-native';
 import { Tabs } from 'expo-router/tabs';
 import { IconButton, Surface, useTheme } from 'react-native-paper';
-import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
+import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import i18n from '../../../components/i18n/i18n';
 import { useLanguage } from '../../../components/i18n/LanguageContext';
 import { readData, storeData } from '../../../components/apis/StorageAPI';

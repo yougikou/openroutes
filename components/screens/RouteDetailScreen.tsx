@@ -5,7 +5,7 @@ import { useRouter, useLocalSearchParams } from 'expo-router';
 import Head from 'expo-router/head';
 import { Image } from 'expo-image';
 import i18n from '../i18n/i18n';
-import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
+import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { RouteIssue, fetchIssueById } from '../apis/GitHubAPI';
 import { cacheRouteDetail, getCachedRouteDetail } from '../../utils/RouteCache';
 import { readData } from '../apis/StorageAPI';

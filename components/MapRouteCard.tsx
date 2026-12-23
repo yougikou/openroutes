@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { View, StyleSheet, useWindowDimensions } from 'react-native';
 import { Surface, Text, Button, IconButton, useTheme } from 'react-native-paper';
 import { useRouter } from 'expo-router';
-import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
+import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import i18n from './i18n/i18n';
 
 // Minimal interface for route properties from GeoJSON

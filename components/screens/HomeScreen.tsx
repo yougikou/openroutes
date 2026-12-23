@@ -38,8 +38,8 @@ const INITIAL_SNACKBAR_STATE: SnackbarState = {
 
 const HomeScreen = (): React.ReactElement => {
   useLanguage(); // Re-render localized text and search metadata after language changes.
-  const seoTitle = typeof window === 'undefined' ? STATIC_BROWSE_TITLE : i18n.t('seo_home_title');
-  const seoDescription = typeof window === 'undefined' ? STATIC_BROWSE_DESCRIPTION : i18n.t('seo_home_description');
+  const seoTitle = Platform.OS !== 'web' || typeof window === 'undefined' ? STATIC_BROWSE_TITLE : i18n.t('seo_home_title');
+  const seoDescription = Platform.OS !== 'web' || typeof window === 'undefined' ? STATIC_BROWSE_DESCRIPTION : i18n.t('seo_home_description');
   const router = useRouter();
   const pathname = usePathname();
   const theme = useTheme();
