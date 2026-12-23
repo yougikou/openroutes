@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { Platform, useColorScheme } from 'react-native';
 import { PaperProvider } from 'react-native-paper';
+import { StatusBar } from 'expo-status-bar';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getAppTheme } from './theme';
 
@@ -39,7 +40,14 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
     }
   }, [activeTheme.colors.background, isDark]);
   const value = useMemo(() => ({ preference, isDark, setPreference }), [preference, isDark]);
-  return <ThemeContext.Provider value={value}><PaperProvider theme={activeTheme}>{children}</PaperProvider></ThemeContext.Provider>;
+  return (
+    <ThemeContext.Provider value={value}>
+      <PaperProvider theme={activeTheme}>
+        {Platform.OS !== 'web' && <StatusBar style={isDark ? 'light' : 'dark'} />}
+        {children}
+      </PaperProvider>
+    </ThemeContext.Provider>
+  );
 };
 
 export const useAppTheme = () => {

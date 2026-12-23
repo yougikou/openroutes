@@ -12,6 +12,7 @@ import Redirector from '../Redirector';
 import RouteCard from '../RouteCard';
 import { useRouter, usePathname } from 'expo-router';
 import Head from 'expo-router/head';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { downloadFile } from '../../utils/FileHelper';
 import { createRouteFilename } from '../../utils/routeFilename';
 import { convertBlobUrlToRawUrl, isRouteFilePendingArchive } from '../../utils/url';
@@ -43,6 +44,7 @@ const HomeScreen = (): React.ReactElement => {
   const router = useRouter();
   const pathname = usePathname();
   const theme = useTheme();
+  const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
 
   // Responsive Layout Calculation
@@ -376,19 +378,21 @@ const HomeScreen = (): React.ReactElement => {
 
   return (
     <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
-      <Head>
-        <title>{seoTitle}</title>
-        <meta name="description" content={seoDescription} />
-        <link rel="canonical" href="https://yougikou.github.io/openroutes/app/" />
-        <meta property="og:title" content={seoTitle} />
-        <meta property="og:description" content={seoDescription} />
-        <meta property="og:url" content="https://yougikou.github.io/openroutes/app/" />
-        <meta property="og:type" content="website" />
-        <meta name="twitter:card" content="summary" />
-      </Head>
+      {Platform.OS === 'web' && (
+        <Head>
+          <title>{seoTitle}</title>
+          <meta name="description" content={seoDescription} />
+          <link rel="canonical" href="https://yougikou.github.io/openroutes/app/" />
+          <meta property="og:title" content={seoTitle} />
+          <meta property="og:description" content={seoDescription} />
+          <meta property="og:url" content="https://yougikou.github.io/openroutes/app/" />
+          <meta property="og:type" content="website" />
+          <meta name="twitter:card" content="summary" />
+        </Head>
+      )}
       <Redirector />
       {/* Header with Search */}
-      <Surface style={[styles.headerContainer, { backgroundColor: theme.colors.surface }]} elevation={2}>
+      <Surface style={[styles.headerContainer, { backgroundColor: theme.colors.surface, paddingTop: insets.top + 12 }]} elevation={2}>
         <View style={[styles.headerContent, { maxWidth: contentMaxWidth }]}>
           <View style={styles.appBarRow}>
             <Searchbar

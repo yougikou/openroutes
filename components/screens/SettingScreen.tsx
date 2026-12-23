@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { View, StyleSheet, useWindowDimensions, ScrollView, ActivityIndicator, Platform } from 'react-native';
 import { List, useTheme, Surface, Text, Button, Divider, Avatar, Banner, Portal, Dialog, Paragraph } from 'react-native-paper';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import * as Linking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
@@ -37,6 +38,7 @@ const compareVersions = (left: string, right: string): number | null => {
 
 const SettingScreen = (): React.ReactElement => {
   const theme = useTheme();
+  const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const isDesktop = width >= layout.desktop;
   const contentMaxWidth = isDesktop ? layout.reading : '100%';
@@ -222,7 +224,7 @@ const SettingScreen = (): React.ReactElement => {
     <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
       <Redirector />
 
-      <ScrollView contentContainerStyle={{ alignItems: 'center' }}>
+      <ScrollView contentContainerStyle={{ alignItems: 'center', paddingTop: insets.top, paddingBottom: 24 }}>
         <View style={{ width: '100%', maxWidth: contentMaxWidth, padding: containerPadding }}>
           <PageHeading eyebrow={i18n.t('setting_eyebrow')} title={i18n.t('title_setting')} subtitle={i18n.t('setting_page_intro')} />
 

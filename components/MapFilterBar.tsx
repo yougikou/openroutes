@@ -15,6 +15,7 @@ interface MapFilterBarProps {
   visible: boolean;
   setVisible: (visible: boolean) => void;
   availableWidth?: number;
+  topOffset?: number;
 }
 
 export default function MapFilterBar({
@@ -22,6 +23,7 @@ export default function MapFilterBar({
   visible,
   setVisible,
   availableWidth,
+  topOffset = 10,
 }: MapFilterBarProps) {
   const theme = useTheme();
   const { width } = useWindowDimensions();
@@ -76,7 +78,7 @@ export default function MapFilterBar({
 
   if (!visible) {
     return (
-      <View style={styles.fabContainer}>
+      <View style={[styles.fabContainer, { top: topOffset }]}>
         <FAB
           icon="filter"
           style={[styles.fabItem, { backgroundColor: theme.colors.surface }]}
@@ -106,7 +108,7 @@ export default function MapFilterBar({
   const sliderWidth = Math.max(0, containerWidth - 20 - (SLIDER_MARGIN_HORIZONTAL * 2));
 
   return (
-    <View style={[styles.container, { width: containerWidth }]}>
+    <View style={[styles.container, { width: containerWidth, top: topOffset }]}>
         <BlurView
             intensity={50}
             tint={theme.dark ? 'dark' : 'light'}

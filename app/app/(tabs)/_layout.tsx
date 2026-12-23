@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Platform, useWindowDimensions, View } from 'react-native';
 import { Tabs } from 'expo-router/tabs';
 import { IconButton, Surface, useTheme } from 'react-native-paper';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import i18n from '../../../components/i18n/i18n';
 import { useLanguage } from '../../../components/i18n/LanguageContext';
@@ -10,10 +11,12 @@ import { readData, storeData } from '../../../components/apis/StorageAPI';
 export default function TabLayout() {
   const { locale } = useLanguage();
   const theme = useTheme();
+  const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const [hasMounted, setHasMounted] = useState(false);
   useEffect(() => { setHasMounted(true); }, []);
   const isWide = (Platform.OS !== 'web' || hasMounted) && width >= 1100;
+  const bottomInset = isWide ? 0 : Math.max(insets.bottom, 8);
   const [isRailCollapsed, setIsRailCollapsed] = useState(false);
   const railWidth = isWide ? (isRailCollapsed ? 64 : 156) : undefined;
 
@@ -56,20 +59,21 @@ export default function TabLayout() {
         tabBarLabelStyle: { fontSize: 12, fontWeight: '600' },
         tabBarItemStyle: {
           borderRadius: 12,
-          marginHorizontal: isWide ? 4 : 0,
-          marginVertical: isWide ? 3 : 0,
+          overflow: 'hidden',
+          marginHorizontal: isWide ? 4 : 3,
+          marginVertical: isWide ? 3 : 2,
         },
         tabBarStyle: {
           width: railWidth,
           // React Navigation enforces a wide minimum for horizontal sidebar labels.
           // Override it so the collapsed icon rail can actually shrink.
           minWidth: railWidth,
-          height: isWide ? '100%' : Platform.OS === 'ios' ? 92 : 72,
+          height: isWide ? '100%' : 58 + bottomInset,
           paddingStart: isWide ? (isRailCollapsed ? 0 : 8) : 4,
           paddingEnd: isWide ? (isRailCollapsed ? 0 : 8) : 4,
-          paddingBottom: isWide ? 16 : Platform.OS === 'ios' ? 28 : 8,
+          paddingBottom: isWide ? 16 : bottomInset,
           // Keep the toggle in its own header area above the first navigation item.
-          paddingTop: isWide ? 64 : 8,
+          paddingTop: isWide ? 64 : 6,
           backgroundColor: theme.colors.surface,
           borderTopColor: isWide ? 'transparent' : theme.colors.outlineVariant,
           borderTopWidth: isWide ? 0 : 1,

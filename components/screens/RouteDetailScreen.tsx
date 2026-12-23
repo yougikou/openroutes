@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { View, ScrollView, StyleSheet, useWindowDimensions, Linking } from 'react-native';
+import { View, ScrollView, StyleSheet, useWindowDimensions, Linking, Platform } from 'react-native';
 import { Appbar, Text, Avatar, Button, Surface, Chip, Divider, useTheme, Portal, Snackbar } from 'react-native-paper';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import Head from 'expo-router/head';
 import { Image } from 'expo-image';
@@ -22,6 +23,7 @@ export default function RouteDetailScreen() {
   const router = useRouter();
   const params = useLocalSearchParams();
   const theme = useTheme();
+  const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
 
   const [routeItem, setRouteItem] = useState<RouteIssue | null>(null);
@@ -171,9 +173,11 @@ export default function RouteDetailScreen() {
   if (!routeItem && (isLoading || !loadError)) {
       return (
           <View style={{flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: theme.colors.background}}>
-              <Head>
-                <title>{i18n.t('loading')} - OpenRoutes</title>
-              </Head>
+              {Platform.OS === 'web' && (
+                <Head>
+                  <title>{i18n.t('loading')} - OpenRoutes</title>
+                </Head>
+              )}
               <Text>{i18n.t('loading')}</Text>
           </View>
       );
@@ -217,25 +221,27 @@ export default function RouteDetailScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
-      <Head>
-        <title>{routeItem.title} - OpenRoutes</title>
-        <meta name="description" content={routeItem.description || `Route shared by ${routeItem.user.login}`} />
-        <meta property="og:title" content={routeItem.title} />
-        <meta property="og:description" content={routeItem.description || `Route shared by ${routeItem.user.login}`} />
-        <meta property="og:url" content={canonicalRouteUrl} />
-        <link rel="canonical" href={canonicalRouteUrl} />
-        {routeItem.coverimg?.uri && <meta property="og:image" content={routeItem.coverimg.uri} />}
-        <meta property="og:type" content="article" />
-        <script type="application/ld+json">
-          {JSON.stringify(structuredData)}
-        </script>
-      </Head>
+      {Platform.OS === 'web' && (
+        <Head>
+          <title>{routeItem.title} - OpenRoutes</title>
+          <meta name="description" content={routeItem.description || `Route shared by ${routeItem.user.login}`} />
+          <meta property="og:title" content={routeItem.title} />
+          <meta property="og:description" content={routeItem.description || `Route shared by ${routeItem.user.login}`} />
+          <meta property="og:url" content={canonicalRouteUrl} />
+          <link rel="canonical" href={canonicalRouteUrl} />
+          {routeItem.coverimg?.uri && <meta property="og:image" content={routeItem.coverimg.uri} />}
+          <meta property="og:type" content="article" />
+          <script type="application/ld+json">
+            {JSON.stringify(structuredData)}
+          </script>
+        </Head>
+      )}
       <Appbar.Header elevated>
         <Appbar.BackAction onPress={() => router.back()} />
         <Appbar.Content title={i18n.t('home_detail')} />
       </Appbar.Header>
 
-      <ScrollView contentContainerStyle={{ paddingBottom: 132 }}>
+      <ScrollView contentContainerStyle={{ paddingBottom: 132 + insets.bottom }}>
          {/* Cover Image */}
          {routeItem.coverimg?.uri && (
              <Image
@@ -300,7 +306,7 @@ export default function RouteDetailScreen() {
       </ScrollView>
 
       {routeItem.geojson?.uri && (
-        <View style={[styles.bottomActions, { backgroundColor: theme.colors.surface, borderTopColor: theme.colors.outlineVariant, paddingHorizontal: Math.max(16, Math.min(32, (width - 760) / 2)) }]}>
+        <View style={[styles.bottomActions, { backgroundColor: theme.colors.surface, borderTopColor: theme.colors.outlineVariant, paddingHorizontal: Math.max(16, Math.min(32, (width - 760) / 2)), paddingBottom: Math.max(12, insets.bottom) }]}>
           <Button mode="contained" icon="map" style={{ flex: 1 }} contentStyle={{ minHeight: 48 }} onPress={handleViewMap}>{i18n.t('view_in_map')}</Button>
           <Button mode="outlined" icon="download" style={{ flex: 1 }} contentStyle={{ minHeight: 48 }} onPress={handleDownloadPress} disabled={isPendingArchive}>{i18n.t('offline_download_btn')}</Button>
       </View>

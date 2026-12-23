@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { ActivityIndicator, FAB, Snackbar, Surface, Text, useTheme } from 'react-native-paper';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Location from 'expo-location';
 import { Camera, GeoJSONSource, Layer, Map as MapView } from '@maplibre/maplibre-react-native';
 import type { CameraRef, GeoJSONSourceRef, PressEventWithFeatures } from '@maplibre/maplibre-react-native';
@@ -49,6 +50,7 @@ const cleanIndex = (value: unknown): FeatureCollection | null => {
 
 const WorldMapScreen: React.FC = () => {
   const theme = useTheme();
+  const insets = useSafeAreaInsets();
   const mapRef = useRef<GeoJSONSourceRef>(null);
   const cameraRef = useRef<CameraRef>(null);
   const locationSubscription = useRef<Location.LocationSubscription | null>(null);
@@ -218,8 +220,8 @@ const WorldMapScreen: React.FC = () => {
         )}
       </MapView>
 
-      <MapFilterBar onFilterChange={setFilters} visible={filterVisible} setVisible={setFilterVisible} availableWidth={mapAreaWidth} />
-      <Surface style={[styles.routeCountBadge, { backgroundColor: theme.colors.surface }]} elevation={2}>
+      <MapFilterBar onFilterChange={setFilters} visible={filterVisible} setVisible={setFilterVisible} availableWidth={mapAreaWidth} topOffset={insets.top + 10} />
+      <Surface style={[styles.routeCountBadge, { top: insets.top + 12, backgroundColor: theme.colors.surface }]} elevation={2}>
         <Text variant="labelLarge" style={{ color: theme.colors.onSurface }}>{filteredRoutes.length} {i18n.t(filteredRoutes.length === 1 ? 'map_route' : 'map_routes')}</Text>
       </Surface>
       <FAB icon="crosshairs-gps" style={[styles.locateFab, { backgroundColor: theme.colors.surface }]} onPress={handleLocateMe} accessibilityLabel={i18n.t('map_locate_me')} size="small" />

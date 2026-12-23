@@ -2,7 +2,7 @@
   "expo": {
     "name": "openroutes",
     "slug": "openroutes",
-    "version": "1.8.1",
+    "version": "1.8.2",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -65,7 +65,12 @@
       "baseUrl": "/openroutes"
     },
     "plugins": [
-      "expo-router",
+      [
+        "expo-router",
+        {
+          "origin": "https://yougikou.github.io"
+        }
+      ],
       "@react-native-community/datetimepicker",
       "expo-localization",
       "expo-secure-store",
