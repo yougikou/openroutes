@@ -1,5 +1,5 @@
 import React, { memo, useState } from 'react';
-import { Image as RNImage, Platform, View, StyleSheet, Pressable } from 'react-native';
+import { Platform, View, StyleSheet, Pressable } from 'react-native';
 import { Surface, Text, Avatar, IconButton, Button, Menu, useTheme } from 'react-native-paper';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import { Image } from 'expo-image';
@@ -53,7 +53,20 @@ const RouteCard = memo(({ item, index, shouldAnimate = true, onDetailPress, onGp
           <View style={styles.imageContainer}>
             {coverUri ? (
               Platform.OS === 'web' ? (
-                <RNImage source={{ uri: coverUri }} style={styles.cardImageWeb} resizeMode="cover" />
+                <img
+                  src={coverUri}
+                  alt={item.title}
+                  loading="lazy"
+                  decoding="async"
+                  style={{
+                    width: '100%',
+                    height: '100%',
+                    objectFit: 'cover',
+                    display: 'block',
+                    borderTopLeftRadius: 19,
+                    borderTopRightRadius: 19,
+                  }}
+                />
               ) : (
                 <Image source={{ uri: coverUri }} style={styles.cardImage} contentFit="cover" />
               )
@@ -84,7 +97,19 @@ const RouteCard = memo(({ item, index, shouldAnimate = true, onDetailPress, onGp
                   {item.title}
                 </Text>
                 <View style={styles.authorRow}>
-                  <Avatar.Image size={22} source={{ uri: item.user.avatar_url }} style={{ backgroundColor: 'transparent' }} />
+                  {Platform.OS === 'web' ? (
+                    <img
+                      src={item.user.avatar_url}
+                      alt={item.user.login}
+                      width={22}
+                      height={22}
+                      loading="lazy"
+                      decoding="async"
+                      style={{ width: 22, height: 22, borderRadius: 11, objectFit: 'cover', display: 'block', flexShrink: 0 }}
+                    />
+                  ) : (
+                    <Avatar.Image size={22} source={{ uri: item.user.avatar_url }} style={{ backgroundColor: 'transparent' }} />
+                  )}
                   <Text variant="labelMedium" numberOfLines={1} style={{ color: theme.colors.onSurfaceVariant }}>{item.user.login}</Text>
                   <Text variant="labelSmall" style={{ color: theme.colors.outline, marginLeft: 'auto' }}>{new Date(item.created_at).toLocaleDateString(i18n.locale)}</Text>
                 </View>

@@ -190,13 +190,21 @@ export const fetchIssues = async (
   }
 
   try {
-    const headers: Record<string, string> = {};
-    if (token) {
-      headers.Authorization = 'token ' + token;
-      headers.Accept = 'application/vnd.github.v3+json';
-    }
+    const requestIssues = (authToken?: string | null) => {
+      const headers: Record<string, string> = {};
+      if (authToken) {
+        headers.Authorization = 'token ' + authToken;
+        headers.Accept = 'application/vnd.github.v3+json';
+      }
+      return fetch(url, { headers });
+    };
 
-    const response = await fetch(url, { headers });
+    let response = await requestIssues(token);
+    // Public route lists should still load when a saved OAuth token is stale or revoked.
+    if (response.status === 401 && token) {
+      await deleteData('github_access_token');
+      response = await requestIssues(null);
+    }
     if (!response.ok) {
       throw new Error('GitHub API responded with status ' + response.status);
     }
@@ -255,13 +263,20 @@ export const fetchIssueById = async (issueNumber: number, token?: string | null)
   const url = `https://api.github.com/repos/${owner}/${repo}/issues/${issueNumber}`;
 
   try {
-    const headers: Record<string, string> = {};
-    if (token) {
-      headers.Authorization = 'token ' + token;
-      headers.Accept = 'application/vnd.github.v3+json';
-    }
+    const requestIssue = (authToken?: string | null) => {
+      const headers: Record<string, string> = {};
+      if (authToken) {
+        headers.Authorization = 'token ' + authToken;
+        headers.Accept = 'application/vnd.github.v3+json';
+      }
+      return fetch(url, { headers });
+    };
 
-    const response = await fetch(url, { headers });
+    let response = await requestIssue(token);
+    if (response.status === 401 && token) {
+      await deleteData('github_access_token');
+      response = await requestIssue(null);
+    }
     if (!response.ok) {
       throw new Error('GitHub API responded with status ' + response.status);
     }

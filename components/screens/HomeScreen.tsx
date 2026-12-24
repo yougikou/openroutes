@@ -67,12 +67,14 @@ const HomeScreen = (): React.ReactElement => {
   const [snackbar, setSnackbar] = useState<SnackbarState>(INITIAL_SNACKBAR_STATE);
   const [isUsageNoticeVisible, setIsUsageNoticeVisible] = useState(false);
   const listRef = useRef<FlashListRef<RouteIssue> | null>(null);
-  const webScrollRef = useRef<ScrollView | null>(null);
+  const webScrollRef = useRef<HTMLDivElement | null>(null);
   const requestIdRef = useRef(0);
   const isLoadingRef = useRef(false);
   const pendingRestoreOffsetRef = useRef<number | null>(null);
   const restoreFrameRef = useRef<number | null>(null);
   const restoreTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const autoRetryTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hasAutoRetriedRef = useRef(false);
   const isNavigatingAwayRef = useRef(false);
 
   useEffect(() => {
@@ -169,6 +171,12 @@ const HomeScreen = (): React.ReactElement => {
 
       const issuesData = await fetchIssues(pageRef.current, PER_PAGE, { ...FILTERS, type: type === 'all' ? undefined : type }, token, query);
       if (requestId !== requestIdRef.current) return;
+      if (token) {
+        const refreshedToken = await readData('github_access_token');
+        if (requestId !== requestIdRef.current) return;
+        setGithubToken(refreshedToken ?? null);
+      }
+      hasAutoRetriedRef.current = false;
       setLoadError(false);
       setHasMore(issuesData.length === PER_PAGE);
       if (issuesData.length > 0) {
@@ -191,10 +199,25 @@ const HomeScreen = (): React.ReactElement => {
     } catch (error) {
       if (requestId !== requestIdRef.current) return;
       console.error('Error fetching issues:', error);
+      // When browsers restore a tab on wake-up, the first request can fail before
+      // the radio/DNS is ready. Retry once automatically for an empty initial load.
+      const isInitialEmpty = pageRef.current === 1 && !hasAutoRetriedRef.current;
+      if (isInitialEmpty) {
+        hasAutoRetriedRef.current = true;
+        if (autoRetryTimeoutRef.current) clearTimeout(autoRetryTimeoutRef.current);
+        autoRetryTimeoutRef.current = setTimeout(() => {
+          autoRetryTimeoutRef.current = null;
+          if (requestId === requestIdRef.current) {
+            isLoadingRef.current = false;
+            void loadIssues(query, type);
+          }
+        }, 1200);
+        return;
+      }
       setLoadError(true);
       setHasMore(false);
     } finally {
-      if (requestId === requestIdRef.current) {
+      if (requestId === requestIdRef.current && !autoRetryTimeoutRef.current) {
         isLoadingRef.current = false;
         setIsLoading(false);
       }
@@ -219,7 +242,7 @@ const HomeScreen = (): React.ReactElement => {
       restoreFrameRef.current = requestAnimationFrame(() => {
         if (pendingRestoreOffsetRef.current !== targetOffset) return;
         if (Platform.OS === 'web') {
-          webScrollRef.current?.scrollTo({ y: targetOffset, animated: false });
+          if (webScrollRef.current) webScrollRef.current.scrollTop = targetOffset;
         } else {
           listRef.current?.scrollToOffset({ offset: targetOffset, animated: false });
         }
@@ -255,9 +278,36 @@ const HomeScreen = (): React.ReactElement => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  useEffect(() => {
+    return () => {
+      if (autoRetryTimeoutRef.current) {
+        clearTimeout(autoRetryTimeoutRef.current);
+        autoRetryTimeoutRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined' || !loadError || issues.length > 0) return;
+    const handleOnline = () => {
+      hasAutoRetriedRef.current = false;
+      isLoadingRef.current = false;
+      setLoadError(false);
+      setHasMore(true);
+      void loadIssues(searchQuery, selectedType);
+    };
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, [issues.length, loadError, loadIssues, searchQuery, selectedType]);
+
   const resetAndLoad = useCallback((query = searchQuery, type = selectedType) => {
     requestIdRef.current += 1;
     isLoadingRef.current = false;
+    hasAutoRetriedRef.current = false;
+    if (autoRetryTimeoutRef.current) {
+      clearTimeout(autoRetryTimeoutRef.current);
+      autoRetryTimeoutRef.current = null;
+    }
     pendingRestoreOffsetRef.current = null;
     setIsRestoringScroll(false);
     if (restoreTimeoutRef.current) {
@@ -278,11 +328,13 @@ const HomeScreen = (): React.ReactElement => {
 
   const handleToDetail = useCallback((item: RouteIssue) => {
     isNavigatingAwayRef.current = true;
-    const scroller = (Platform.OS === 'web'
-      ? webScrollRef.current?.getScrollableNode()
-      : listRef.current?.getScrollableNode()) as { scrollTop?: number } | null;
-    if (Platform.OS === 'web' && typeof scroller?.scrollTop === 'number') {
-      updateRouteCache({ scrollOffset: scroller.scrollTop });
+    if (Platform.OS === 'web') {
+      if (webScrollRef.current) updateRouteCache({ scrollOffset: webScrollRef.current.scrollTop });
+    } else {
+      const scroller = listRef.current?.getScrollableNode() as { scrollTop?: number } | null;
+      if (typeof scroller?.scrollTop === 'number') {
+        updateRouteCache({ scrollOffset: scroller.scrollTop });
+      }
     }
     cacheRouteDetail(item);
     router.push({
@@ -316,11 +368,13 @@ const HomeScreen = (): React.ReactElement => {
         }
 
         isNavigatingAwayRef.current = true;
-        const scroller = (Platform.OS === 'web'
-          ? webScrollRef.current?.getScrollableNode()
-          : listRef.current?.getScrollableNode()) as { scrollTop?: number } | null;
-        if (Platform.OS === 'web' && typeof scroller?.scrollTop === 'number') {
-          updateRouteCache({ scrollOffset: scroller.scrollTop });
+        if (Platform.OS === 'web') {
+          if (webScrollRef.current) updateRouteCache({ scrollOffset: webScrollRef.current.scrollTop });
+        } else {
+          const scroller = listRef.current?.getScrollableNode() as { scrollTop?: number } | null;
+          if (typeof scroller?.scrollTop === 'number') {
+            updateRouteCache({ scrollOffset: scroller.scrollTop });
+          }
         }
         router.push({
           pathname: '/app/map',
@@ -334,10 +388,10 @@ const HomeScreen = (): React.ReactElement => {
     [router, showSnackbar],
   );
 
-  const handleScroll = useCallback((event: any) => {
+  const handleWebScroll = useCallback((event: React.UIEvent<HTMLDivElement>) => {
     if (isNavigatingAwayRef.current) return;
-    const { contentOffset, layoutMeasurement, contentSize } = event.nativeEvent;
-    const offset = contentOffset.y;
+    const target = event.currentTarget;
+    const offset = target.scrollTop;
     const pendingOffset = pendingRestoreOffsetRef.current;
     if (pendingOffset !== null && Math.abs(offset - pendingOffset) > 1) {
       return;
@@ -347,18 +401,27 @@ const HomeScreen = (): React.ReactElement => {
     updateRouteCache({ scrollOffset: offset });
 
     if (
-      Platform.OS === 'web' &&
       hasMore &&
       !isLoading &&
       !loadError &&
       issues.length > 0 &&
-      layoutMeasurement &&
-      contentSize &&
-      offset + layoutMeasurement.height >= contentSize.height - Math.max(240, layoutMeasurement.height * 0.5)
+      offset + target.clientHeight >= target.scrollHeight - Math.max(240, target.clientHeight * 0.5)
     ) {
       void loadIssues(searchQuery, selectedType);
     }
   }, [hasMore, isLoading, issues.length, loadError, loadIssues, searchQuery, selectedType]);
+
+  const handleScroll = useCallback((event: any) => {
+    if (isNavigatingAwayRef.current) return;
+    const offset = event.nativeEvent.contentOffset.y;
+    const pendingOffset = pendingRestoreOffsetRef.current;
+    if (pendingOffset !== null && Math.abs(offset - pendingOffset) > 1) {
+      return;
+    }
+
+    if (pendingOffset !== null) setIsRestoringScroll(false);
+    updateRouteCache({ scrollOffset: offset });
+  }, []);
 
   const handleScrollBeginDrag = useCallback(() => {
     pendingRestoreOffsetRef.current = null;
@@ -438,32 +501,54 @@ const HomeScreen = (): React.ReactElement => {
               <Appbar.Action icon="github" color={githubToken ? theme.colors.primary : theme.colors.outline} accessibilityLabel={i18n.t('setting_account')} onPress={() => router.push('/app/setting')} />
             </View>
           </View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
-            {(['all', 'hiking', 'walking', 'cycling'] as const).map((type) => (
-              <Chip
-                key={type}
-                selected={selectedType === type}
-                icon={type === 'all' ? 'map-marker-path' : type === 'hiking' ? 'hiking' : type === 'cycling' ? 'bike' : 'walk'}
-                onPress={() => { setSelectedType(type); resetAndLoad(searchQuery, type); }}
-                style={styles.filterChip}
-                showSelectedOverlay
-              >{i18n.t(type === 'all' ? 'filter_all' : type)}</Chip>
-            ))}
-          </ScrollView>
+          {Platform.OS === 'web' ? (
+            <div style={{ display: 'flex', flexDirection: 'row', overflowX: 'auto', gap: 8, paddingTop: 10, paddingBottom: 2, paddingLeft: 2, paddingRight: 2, scrollbarWidth: 'none' }}>
+              {(['all', 'hiking', 'walking', 'cycling'] as const).map((type) => (
+                <Chip
+                  key={type}
+                  selected={selectedType === type}
+                  icon={type === 'all' ? 'map-marker-path' : type === 'hiking' ? 'hiking' : type === 'cycling' ? 'bike' : 'walk'}
+                  onPress={() => { setSelectedType(type); resetAndLoad(searchQuery, type); }}
+                  style={styles.filterChip}
+                  showSelectedOverlay
+                >{i18n.t(type === 'all' ? 'filter_all' : type)}</Chip>
+              ))}
+            </div>
+          ) : (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
+              {(['all', 'hiking', 'walking', 'cycling'] as const).map((type) => (
+                <Chip
+                  key={type}
+                  selected={selectedType === type}
+                  icon={type === 'all' ? 'map-marker-path' : type === 'hiking' ? 'hiking' : type === 'cycling' ? 'bike' : 'walk'}
+                  onPress={() => { setSelectedType(type); resetAndLoad(searchQuery, type); }}
+                  style={styles.filterChip}
+                  showSelectedOverlay
+                >{i18n.t(type === 'all' ? 'filter_all' : type)}</Chip>
+              ))}
+            </ScrollView>
+          )}
         </View>
       </View>
 
       <View style={[styles.contentContainer, isRestoringScroll && styles.hiddenUntilRestored]}>
         {Platform.OS === 'web' ? (
-          // Use a native ScrollView + CSS Grid on Web to avoid FlashList v2 recycling
-          // and layout-transform flickering seen on Android tablet Chrome.
-          <ScrollView
+          // Use a plain HTML overflow container + CSS Grid on Web so neither
+          // FlashList nor RNW ScrollView adds forced transform GPU layers.
+          <div
             ref={webScrollRef}
-            contentContainerStyle={styles.listContent}
-            showsVerticalScrollIndicator
-            onScroll={handleScroll}
-            onScrollBeginDrag={handleScrollBeginDrag}
-            scrollEventThrottle={16}
+            onScroll={handleWebScroll}
+            onTouchStart={handleScrollBeginDrag}
+            onWheel={handleScrollBeginDrag}
+            style={{
+              flex: 1,
+              minHeight: 0,
+              overflowY: 'auto',
+              padding: 8,
+              paddingBottom: 40,
+              boxSizing: 'border-box',
+              WebkitOverflowScrolling: 'touch',
+            }}
           >
             <View style={[styles.headerContent, { maxWidth: contentMaxWidth }]}>
               <PageHeading eyebrow={i18n.t('home_eyebrow')} title={i18n.t('title_explore')} subtitle={i18n.t('home_browse_intro')} />
@@ -499,7 +584,7 @@ const HomeScreen = (): React.ReactElement => {
               </View>
             )}
             {renderFooter()}
-          </ScrollView>
+          </div>
         ) : (
           <FlashList<RouteIssue>
             key={`routes-list-${numColumns}`}

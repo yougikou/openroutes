@@ -60,7 +60,7 @@ export default function TabLayout() {
         tabBarLabelStyle: { fontSize: 12, fontWeight: '600', lineHeight: 16 },
         tabBarItemStyle: {
           borderRadius: 12,
-          overflow: 'hidden',
+          overflow: Platform.OS === 'web' ? 'visible' : 'hidden',
           marginHorizontal: isWide ? 4 : 2,
           marginVertical: isWide ? 3 : 0,
         },
