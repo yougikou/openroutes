@@ -479,9 +479,36 @@ export default {
     const url = new URL(request.url);
     if (url.pathname === "/exchange-token" && request.method === "POST") {
       try {
-        const { code } = await request.json();
+        const { code, client, redirect_uri: redirectUri } = await request.json();
         if (typeof code !== "string" || !code) {
           return jsonResponse({ error: "GitHub authorization code is required." }, 400, headers);
+        }
+
+        const isNative = client === "native";
+        if (client !== undefined && client !== "web" && !isNative) {
+          return jsonResponse({ error: "Invalid OAuth client type." }, 400, headers);
+        }
+
+        const clientId = isNative ? env.GITHUB_NATIVE_CLIENT_ID : env.GITHUB_CLIENT_ID;
+        const clientSecret = isNative ? env.GITHUB_NATIVE_CLIENT_SECRET : env.GITHUB_CLIENT_SECRET;
+        if (!clientId || !clientSecret) {
+          return jsonResponse(
+            { error: isNative ? "Native GitHub authentication is not configured." : "GitHub authentication is not configured." },
+            503,
+            headers,
+          );
+        }
+
+        const tokenPayload = {
+          client_id: clientId,
+          client_secret: clientSecret,
+          code,
+        };
+        if (isNative && redirectUri !== undefined) {
+          if (redirectUri !== "oproutes://app/githubauth") {
+            return jsonResponse({ error: "Invalid native OAuth redirect URI." }, 400, headers);
+          }
+          tokenPayload.redirect_uri = redirectUri;
         }
 
         const response = await fetch("https://github.com/login/oauth/access_token", {
@@ -490,11 +517,7 @@ export default {
             "Content-Type": "application/json",
             Accept: "application/json",
           },
-          body: JSON.stringify({
-            client_id: env.GITHUB_CLIENT_ID,
-            client_secret: env.GITHUB_CLIENT_SECRET,
-            code,
-          }),
+          body: JSON.stringify(tokenPayload),
         });
         const data = await response.json();
         return jsonResponse(data, response.ok ? 200 : 502, headers);

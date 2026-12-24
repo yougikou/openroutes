@@ -413,23 +413,40 @@ export const fetchUser = async (token: string): Promise<IssueUser> => {
   return (await response.json()) as IssueUser;
 };
 
-export const exchangeToken = async (code: string): Promise<void> => {
+export const exchangeToken = async (
+  code: string,
+  options?: { client?: 'web' | 'native'; redirectUri?: string },
+): Promise<void> => {
   try {
     await deleteData('github_access_token');
+    const payload: { code: string; client?: 'web' | 'native'; redirect_uri?: string } = { code };
+    if (options?.client === 'native') {
+      payload.client = 'native';
+      if (options.redirectUri) {
+        payload.redirect_uri = options.redirectUri;
+      }
+    }
+
     const response = await fetch(`${getWorkerUrl()}/exchange-token`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Accept: 'application/json',
       },
-      body: JSON.stringify({ code }),
+      body: JSON.stringify(payload),
     });
 
-    if (!response.ok) {
-      throw new Error('Worker responded with status ' + response.status);
+    const responseText = await response.text();
+    let data: { access_token?: string; error?: string };
+    try {
+      data = responseText ? JSON.parse(responseText) as { access_token?: string; error?: string } : {};
+    } catch {
+      throw new Error(`Worker responded with unreadable data (${response.status}).`);
     }
 
-    const data = (await response.json()) as { access_token?: string; error?: string };
+    if (!response.ok) {
+      throw new Error(data.error || 'Worker responded with status ' + response.status);
+    }
 
     if (data.error) {
       throw new Error(data.error);

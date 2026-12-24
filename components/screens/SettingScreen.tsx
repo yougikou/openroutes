@@ -18,6 +18,7 @@ import { layout } from '../designTokens';
 import Constants from 'expo-constants';
 
 const GITHUB_CLIENT_ID = process.env.EXPO_PUBLIC_GITHUB_CLIENT_ID?.trim();
+const GITHUB_NATIVE_CLIENT_ID = process.env.EXPO_PUBLIC_GITHUB_NATIVE_CLIENT_ID?.trim();
 const APP_VERSION = Constants.expoConfig?.version ?? '0.0.0';
 
 const compareVersions = (left: string, right: string): number | null => {
@@ -121,11 +122,12 @@ const SettingScreen = (): React.ReactElement => {
   };
 
   const handleConnect = async () => {
-    if (!GITHUB_CLIENT_ID || !process.env.EXPO_PUBLIC_GITHUB_AUTH_WORKER_URL?.trim()) {
-      setErrorMsg('GitHub authentication is not configured. Set EXPO_PUBLIC_GITHUB_CLIENT_ID and EXPO_PUBLIC_GITHUB_AUTH_WORKER_URL.');
-      return;
-    }
+    const workerUrl = process.env.EXPO_PUBLIC_GITHUB_AUTH_WORKER_URL?.trim();
     if (Platform.OS === 'web') {
+      if (!GITHUB_CLIENT_ID || !workerUrl) {
+        setErrorMsg('GitHub authentication is not configured. Set EXPO_PUBLIC_GITHUB_CLIENT_ID and EXPO_PUBLIC_GITHUB_AUTH_WORKER_URL.');
+        return;
+      }
       // Self-contained Auth Flow:
       // Open GitHub Authorize URL. We omit redirect_uri to let GitHub use the default registered callback,
       // which should be this Settings page (as per user instructions).
@@ -135,9 +137,14 @@ const SettingScreen = (): React.ReactElement => {
       return;
     }
 
+    if (!GITHUB_NATIVE_CLIENT_ID || !workerUrl) {
+      setErrorMsg('Native GitHub authentication is not configured. Set EXPO_PUBLIC_GITHUB_NATIVE_CLIENT_ID and EXPO_PUBLIC_GITHUB_AUTH_WORKER_URL.');
+      return;
+    }
+
     const state = createOAuthState();
     const redirectUri = Linking.createURL('app/githubauth');
-    const authUrl = `https://github.com/login/oauth/authorize?client_id=${encodeURIComponent(GITHUB_CLIENT_ID)}&scope=identity%20public_repo&redirect_uri=${encodeURIComponent(redirectUri)}&state=${encodeURIComponent(state)}`;
+    const authUrl = `https://github.com/login/oauth/authorize?client_id=${encodeURIComponent(GITHUB_NATIVE_CLIENT_ID)}&scope=identity%20public_repo&redirect_uri=${encodeURIComponent(redirectUri)}&state=${encodeURIComponent(state)}`;
     setIsExchanging(true);
     setErrorMsg(null);
 
@@ -150,7 +157,7 @@ const SettingScreen = (): React.ReactElement => {
           return;
         }
 
-        await exchangeToken(callback.code);
+        await exchangeToken(callback.code, { client: 'native', redirectUri });
         const token = await readData('github_access_token');
         if (token) {
           setGithubToken(token);
@@ -189,7 +196,7 @@ const SettingScreen = (): React.ReactElement => {
         setIsExchanging(true);
         setErrorMsg(null);
         try {
-          await exchangeToken(code);
+          await exchangeToken(code, Platform.OS === 'web' ? undefined : { client: 'native' });
           const newToken = await readData('github_access_token');
           if (newToken) {
             setGithubToken(newToken);

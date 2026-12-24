@@ -64,11 +64,15 @@ jobs:
       - name: Configure public OAuth settings
         env:
           CONFIGURED_CLIENT_ID: ${{ vars.EXPO_PUBLIC_GITHUB_CLIENT_ID || secrets.EXPO_PUBLIC_GITHUB_CLIENT_ID || '' }}
+          CONFIGURED_NATIVE_CLIENT_ID: ${{ vars.EXPO_PUBLIC_GITHUB_NATIVE_CLIENT_ID || secrets.EXPO_PUBLIC_GITHUB_NATIVE_CLIENT_ID || '' }}
           CONFIGURED_WORKER_URL: ${{ vars.EXPO_PUBLIC_GITHUB_AUTH_WORKER_URL || secrets.EXPO_PUBLIC_GITHUB_AUTH_WORKER_URL || '' }}
         run: |
           set -euo pipefail
           if [ -n "$CONFIGURED_CLIENT_ID" ]; then
             printf 'EXPO_PUBLIC_GITHUB_CLIENT_ID=%s\n' "$CONFIGURED_CLIENT_ID" >> "$GITHUB_ENV"
+          fi
+          if [ -n "$CONFIGURED_NATIVE_CLIENT_ID" ]; then
+            printf 'EXPO_PUBLIC_GITHUB_NATIVE_CLIENT_ID=%s\n' "$CONFIGURED_NATIVE_CLIENT_ID" >> "$GITHUB_ENV"
           fi
           if [ -n "$CONFIGURED_WORKER_URL" ]; then
             printf 'EXPO_PUBLIC_GITHUB_AUTH_WORKER_URL=%s\n' "$CONFIGURED_WORKER_URL" >> "$GITHUB_ENV"
@@ -205,11 +209,15 @@ jobs:
       - name: Configure public OAuth settings
         env:
           CONFIGURED_CLIENT_ID: ${{ vars.EXPO_PUBLIC_GITHUB_CLIENT_ID || secrets.EXPO_PUBLIC_GITHUB_CLIENT_ID || '' }}
+          CONFIGURED_NATIVE_CLIENT_ID: ${{ vars.EXPO_PUBLIC_GITHUB_NATIVE_CLIENT_ID || secrets.EXPO_PUBLIC_GITHUB_NATIVE_CLIENT_ID || '' }}
           CONFIGURED_WORKER_URL: ${{ vars.EXPO_PUBLIC_GITHUB_AUTH_WORKER_URL || secrets.EXPO_PUBLIC_GITHUB_AUTH_WORKER_URL || '' }}
         run: |
           set -euo pipefail
           if [ -n "$CONFIGURED_CLIENT_ID" ]; then
             printf 'EXPO_PUBLIC_GITHUB_CLIENT_ID=%s\n' "$CONFIGURED_CLIENT_ID" >> "$GITHUB_ENV"
+          fi
+          if [ -n "$CONFIGURED_NATIVE_CLIENT_ID" ]; then
+            printf 'EXPO_PUBLIC_GITHUB_NATIVE_CLIENT_ID=%s\n' "$CONFIGURED_NATIVE_CLIENT_ID" >> "$GITHUB_ENV"
           fi
           if [ -n "$CONFIGURED_WORKER_URL" ]; then
             printf 'EXPO_PUBLIC_GITHUB_AUTH_WORKER_URL=%s\n' "$CONFIGURED_WORKER_URL" >> "$GITHUB_ENV"

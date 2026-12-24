@@ -29,7 +29,12 @@ const GithubAuthScreen = (): React.ReactElement => {
             if (nativeCodeHandled.current === code) return;
             nativeCodeHandled.current = code;
           }
-          await exchangeToken(code);
+          await exchangeToken(
+            code,
+            Platform.OS === 'web'
+              ? undefined
+              : { client: 'native', redirectUri: 'oproutes://app/githubauth' },
+          );
           router.replace('/app/(tabs)/setting');
         } else {
           const token = await readData('github_access_token');
