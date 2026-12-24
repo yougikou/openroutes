@@ -56,6 +56,27 @@ jobs:
       - name: Build static site
         run: npm run predeploy
 
+      - name: Verify web bundle configuration
+        run: |
+          BUNDLE=$(ls dist/_expo/static/js/web/entry-*.js | head -n 1)
+          if [ -z "$BUNDLE" ]; then
+            echo "::error::Web entry bundle not found"
+            exit 1
+          fi
+          if [ -n "${EXPO_PUBLIC_GITHUB_CLIENT_ID:-}" ] && ! grep -qF "$EXPO_PUBLIC_GITHUB_CLIENT_ID" "$BUNDLE"; then
+            echo "::error::EXPO_PUBLIC_GITHUB_CLIENT_ID was not inlined into $BUNDLE"
+            exit 1
+          fi
+          if [ -n "${EXPO_PUBLIC_GITHUB_AUTH_WORKER_URL:-}" ] && ! grep -qF "$EXPO_PUBLIC_GITHUB_AUTH_WORKER_URL" "$BUNDLE"; then
+            echo "::error::EXPO_PUBLIC_GITHUB_AUTH_WORKER_URL was not inlined into $BUNDLE"
+            exit 1
+          fi
+          if grep -qF "version.json" dist/sw.js; then
+            echo "::error::dist/sw.js must not precache version.json"
+            exit 1
+          fi
+          echo "Verified OAuth config and SW precache in $BUNDLE"
+
       - name: Upload web build
         uses: actions/upload-artifact@v4
         with:
@@ -105,7 +126,7 @@ jobs:
       - name: Deploy to GitHub Pages
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: npm run deploy
+        run: npx --no-install gh-pages -t -d dist
 
       - name: Deploy Workflow to Data Repo
         if: env.EXPO_PUBLIC_GITHUB_REPO != '' && env.EXPO_PUBLIC_GITHUB_REPO != github.event.repository.name

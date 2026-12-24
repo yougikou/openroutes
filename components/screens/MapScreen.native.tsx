@@ -629,7 +629,9 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
             </View>
             <View style={styles.progressRow}>
               <Text variant="labelSmall">{captureStats.percent}%</Text>
-              <ProgressBar progress={captureStats.total ? captureStats.cached / captureStats.total : 1} color={theme.colors.primary} style={styles.progressBar} />
+              <View style={styles.progressBarWrap}>
+                <ProgressBar progress={captureStats.total ? captureStats.cached / captureStats.total : 1} color={theme.colors.primary} style={styles.progressBar} />
+              </View>
               <Text variant="labelSmall">{captureStats.cached}/{captureStats.total}</Text>
             </View>
             {captureHudExpanded && (
@@ -643,7 +645,7 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
                       : 'offline_level_incomplete';
                   return (
                     <Pressable key={level.zoom} onPress={() => moveToLevel(level)} style={[styles.levelPill, { backgroundColor: theme.colors.surfaceVariant }]}>
-                      <Text variant="labelSmall" numberOfLines={1} style={{ color, fontSize: 10 }}>{i18n.t(levelKey, { zoom: level.zoom, cached: level.cached, total: level.total })}</Text>
+                      <Text variant="labelSmall" numberOfLines={1} style={{ color, fontSize: 11 }}>{i18n.t(levelKey, { zoom: level.zoom, cached: level.cached, total: level.total })}</Text>
                     </Pressable>
                   );
                 })}
@@ -678,7 +680,15 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
         <Dialog visible={saveDialogVisible} onDismiss={() => setSaveDialogVisible(false)}>
           <Dialog.Title>{i18n.t('offline_save_dialog_title')}</Dialog.Title>
           <Dialog.Content>
-            <TextInput label={i18n.t('offline_save_title_label')} value={saveTitle} onChangeText={setSaveTitle} mode="outlined" />
+            <TextInput
+              label={i18n.t('offline_save_title_label')}
+              value={saveTitle}
+              onChangeText={setSaveTitle}
+              mode="outlined"
+              multiline
+              contentStyle={styles.saveTitleInputContent}
+              style={styles.saveTitleInput}
+            />
             {captureStats && captureStats.percent < 100 && (
               <Text variant="bodySmall" style={styles.partialWarning}>{i18n.t('offline_save_partial_warning', { percent: captureStats.percent, cached: captureStats.cached, total: captureStats.total })}</Text>
             )}
@@ -703,10 +713,13 @@ const styles = StyleSheet.create({
   captureHeader: { minHeight: 38, flexDirection: 'row', alignItems: 'center' },
   captureTitle: { flex: 1, marginLeft: 6 },
   zoomBadge: { borderRadius: 999, paddingHorizontal: 9, paddingVertical: 5, backgroundColor: 'rgba(128,128,128,0.14)' },
-  progressRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 6, paddingBottom: 5 },
-  progressBar: { flex: 1, height: 7, borderRadius: 8 },
-  levelsRow: { flexDirection: 'row', gap: 4, paddingHorizontal: 2, paddingBottom: 5 },
-  levelPill: { flex: 1, minWidth: 0, alignItems: 'center', justifyContent: 'center', paddingVertical: 7, paddingHorizontal: 2, borderRadius: 999 },
+  progressRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 6, paddingBottom: 6 },
+  progressBarWrap: { flex: 1, justifyContent: 'center' },
+  progressBar: { height: 7, borderRadius: 8 },
+  levelsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingHorizontal: 4, paddingBottom: 6 },
+  levelPill: { alignItems: 'center', justifyContent: 'center', paddingVertical: 5, paddingHorizontal: 10, borderRadius: 999 },
+  saveTitleInput: { minHeight: 76 },
+  saveTitleInputContent: { paddingTop: 12, paddingBottom: 12 },
   captureBottomRow: { position: 'absolute', left: 16, right: 16, zIndex: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   cacheStatusPill: { flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 7 },
   zoomControls: { flexDirection: 'row', alignItems: 'center', borderRadius: 999, marginLeft: 'auto' },
