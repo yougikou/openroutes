@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import { View, StyleSheet, Platform } from 'react-native';
 import { ActivityIndicator, FAB, Text, useTheme, Snackbar, Surface } from 'react-native-paper';
+import { useRouter } from 'expo-router';
 import * as Location from 'expo-location';
 import MapRouteCard from '../MapRouteCard';
 import MapFilterBar from '../MapFilterBar';
@@ -203,6 +204,7 @@ const MapClickHandler = ({ onClick }: { onClick: () => void }) => {
 
 const WorldMapScreen: React.FC = () => {
   const theme = useTheme();
+  const router = useRouter();
   const [userLocation, setUserLocation] = useState<Location.LocationObject | null>(null);
   const [heading, setHeading] = useState<number | null>(null);
   const [geoData, setGeoData] = useState<any>(null);
@@ -497,6 +499,14 @@ const WorldMapScreen: React.FC = () => {
        </Surface>
 
        <FAB
+         icon="record-circle-outline"
+         style={[styles.recordFab, { backgroundColor: theme.colors.surface }]}
+         onPress={() => router.push('/app/record')}
+         accessibilityLabel={i18n.t('record_title')}
+         size="small"
+       />
+
+       <FAB
          icon="crosshairs-gps"
          style={[styles.locateFab, { backgroundColor: theme.colors.surface }]}
          onPress={handleLocateMe}
@@ -535,6 +545,12 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
+  },
+  recordFab: {
+    position: 'absolute',
+    bottom: 200,
+    right: 16,
+    zIndex: 10000,
   },
   locateFab: {
     position: 'absolute',

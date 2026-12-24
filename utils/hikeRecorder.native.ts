@@ -3,6 +3,7 @@ import { Platform, Vibration } from 'react-native';
 import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
 import { computeOffRouteStatus, type WearRoutePayload } from '../shared/wearProtocol';
+import i18n from '../components/i18n/i18n';
 import { shouldAcceptTrackPoint, shouldTriggerOffRouteAlert } from './hikeTracking';
 import type { HikeRecorderState } from './hikeRecorder';
 import type { TrackPoint } from './hikeTracking';
@@ -18,6 +19,9 @@ interface StoredHikeRecord extends HikeRecorderState {
 const idleRecord = (): StoredHikeRecord => ({
   status: 'idle',
   startedAtMs: null,
+  pausedAtMs: null,
+  pausedDurationMs: 0,
+  backgroundLocationGranted: true,
   points: [],
   offRouteDistanceM: null,
   isOffRoute: false,
@@ -28,6 +32,9 @@ const idleRecord = (): StoredHikeRecord => ({
 const publicState = (record: StoredHikeRecord): HikeRecorderState => ({
   status: record.status,
   startedAtMs: record.startedAtMs,
+  pausedAtMs: record.pausedAtMs ?? null,
+  pausedDurationMs: record.pausedDurationMs ?? 0,
+  backgroundLocationGranted: record.backgroundLocationGranted ?? true,
   points: record.points,
   offRouteDistanceM: record.offRouteDistanceM,
   isOffRoute: record.isOffRoute,
@@ -115,18 +122,18 @@ if (Platform.OS !== 'web' && !TaskManager.isTaskDefined(TASK_NAME)) {
   TaskManager.defineTask(TASK_NAME, locationTask);
 }
 
-const locationOptions: Location.LocationTaskOptions = {
+const getLocationOptions = (): Location.LocationTaskOptions => ({
   accuracy: Location.Accuracy.Balanced,
   distanceInterval: 8,
   timeInterval: 5000,
   showsBackgroundLocationIndicator: true,
   foregroundService: {
     notificationTitle: 'OpenRoutes',
-    notificationBody: 'Recording hike track',
+    notificationBody: i18n.t('hike_recording'),
   },
-};
+});
 
-const ensureLocationPermissions = async (request: boolean): Promise<void> => {
+const ensureLocationPermissions = async (request: boolean): Promise<{ backgroundGranted: boolean }> => {
   const foreground = request
     ? await Location.requestForegroundPermissionsAsync()
     : await Location.getForegroundPermissionsAsync();
@@ -136,9 +143,7 @@ const ensureLocationPermissions = async (request: boolean): Promise<void> => {
   const background = request
     ? await Location.requestBackgroundPermissionsAsync()
     : await Location.getBackgroundPermissionsAsync();
-  if (background.status !== 'granted') {
-    throw new Error('Background location permission is required to record a hike while the app is in the background. Enable it in device settings and try again.');
-  }
+  return { backgroundGranted: background.status === 'granted' };
 };
 
 export const isHikeRecorderSupported = (): boolean => Platform.OS !== 'web';
@@ -146,7 +151,7 @@ export const isHikeRecorderSupported = (): boolean => Platform.OS !== 'web';
 export const loadHikeRecorderState = async (): Promise<HikeRecorderState> => publicState(await readRecord());
 
 export const startHikeRecording = async (activeRoutePayload?: WearRoutePayload | null): Promise<HikeRecorderState> => {
-  await ensureLocationPermissions(true);
+  const { backgroundGranted } = await ensureLocationPermissions(true);
   const existing = await readRecord();
   if (existing.status === 'recording') return publicState(existing);
   await stopLocationUpdatesIfStarted();
@@ -154,11 +159,14 @@ export const startHikeRecording = async (activeRoutePayload?: WearRoutePayload |
     ...idleRecord(),
     status: 'recording',
     startedAtMs: Date.now(),
+    pausedAtMs: null,
+    pausedDurationMs: 0,
+    backgroundLocationGranted: backgroundGranted,
     activeRoutePayload: activeRoutePayload ?? null,
   };
   await writeRecord(record);
   try {
-    await Location.startLocationUpdatesAsync(TASK_NAME, locationOptions);
+    await Location.startLocationUpdatesAsync(TASK_NAME, getLocationOptions());
   } catch (error) {
     await writeRecord(idleRecord());
     throw error;
@@ -170,7 +178,7 @@ export const pauseHikeRecording = async (): Promise<HikeRecorderState> => {
   const record = await readRecord();
   if (record.status !== 'recording') return publicState(record);
   await stopLocationUpdatesIfStarted();
-  const paused = { ...record, status: 'paused' as const };
+  const paused = { ...record, status: 'paused' as const, pausedAtMs: Date.now() };
   await writeRecord(paused);
   return publicState(paused);
 };
@@ -178,10 +186,22 @@ export const pauseHikeRecording = async (): Promise<HikeRecorderState> => {
 export const resumeHikeRecording = async (): Promise<HikeRecorderState> => {
   const record = await readRecord();
   if (record.status !== 'paused') return publicState(record);
-  await ensureLocationPermissions(false);
-  await Location.startLocationUpdatesAsync(TASK_NAME, locationOptions);
-  const resumed = { ...record, status: 'recording' as const };
+  const { backgroundGranted } = await ensureLocationPermissions(false);
+  const extraPausedMs = record.pausedAtMs ? Math.max(0, Date.now() - record.pausedAtMs) : 0;
+  const resumed: StoredHikeRecord = {
+    ...record,
+    status: 'recording',
+    pausedAtMs: null,
+    pausedDurationMs: (record.pausedDurationMs ?? 0) + extraPausedMs,
+    backgroundLocationGranted: backgroundGranted,
+  };
   await writeRecord(resumed);
+  try {
+    await Location.startLocationUpdatesAsync(TASK_NAME, getLocationOptions());
+  } catch (error) {
+    await writeRecord(record);
+    throw error;
+  }
   return publicState(resumed);
 };
 
@@ -191,6 +211,7 @@ export const stopHikeRecording = async (): Promise<TrackPoint[]> => {
   await writeRecord({
     ...record,
     status: 'idle',
+    pausedAtMs: null,
     offRouteDistanceM: null,
     isOffRoute: false,
     activeRoutePayload: null,

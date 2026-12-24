@@ -21,6 +21,7 @@ export default function AppLayout() {
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="map" />
         <Stack.Screen name="detail" />
+        <Stack.Screen name="record" />
         <Stack.Screen name="githubauth" />
       </Stack>
       <PWAInstallPrompt />

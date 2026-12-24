@@ -930,6 +930,16 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
          />
        </View>}
 
+       {!standalone && !captureActive && (
+         <FAB
+           icon="record-circle-outline"
+           style={[styles.openFab, { bottom: 136 + insets.bottom, backgroundColor: theme.colors.surface }]}
+           onPress={() => router.push({ pathname: '/app/record', params: { url, title, routeId } })}
+           accessibilityLabel={i18n.t('record_start_from_map')}
+           size="small"
+         />
+       )}
+
        {!standalone && (
          <FAB
            icon="open-in-new"

@@ -30,15 +30,15 @@ export const cacheOfflineTileFromUrl = async (tile: OfflineTile, signal?: AbortS
 
   const response = await fetch(url, {
     headers: {
-      'User-Agent': `OpenRoutes/${Constants.expoConfig?.version ?? '1.7.0'}`,
-      Accept: 'image/png',
+      'User-Agent': `OpenRoutes/${Constants.expoConfig?.version ?? '0.0.0'}`,
+      Accept: 'image/png,image/*;q=0.8',
     },
     signal,
   });
   if (!response.ok) throw new Error(`Tile request failed with status ${response.status}.`);
-  const contentType = response.headers.get('content-type') ?? '';
-  if (contentType && !contentType.toLowerCase().includes('image/png')) {
-    throw new Error('The tile server returned a non-PNG response.');
+  const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
+  if (contentType && (!contentType.startsWith('image/') || contentType.includes('svg'))) {
+    throw new Error('The tile server returned an invalid image response.');
   }
 
   const directory = new Directory(Paths.document, TILE_DIRECTORY, String(tile.z), String(tile.x));

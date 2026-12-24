@@ -71,12 +71,14 @@ export default function OfflineMapsScreen() {
   const renderItem = ({ item }: { item: OfflineMap }) => (
     <List.Item
       title={item.title}
-      description={`${new Date(item.savedAt).toLocaleDateString()} - ${item.tileCount || 0} ${i18n.t('offline_cached_tiles')} ${formatSize(item.size)}`}
+      titleNumberOfLines={1}
+      description={`${new Date(item.savedAt).toLocaleDateString()} - ${item.tileCount || 0} ${i18n.t('offline_cached_tiles')} ${formatSize(item.size)}`.trim()}
+      descriptionNumberOfLines={2}
       left={props => <List.Icon {...props} icon="map-check" />}
-      right={props => (
+      right={() => (
         <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-            <Button onPress={() => handleView(item)} mode="text">{i18n.t('view_in_map')}</Button>
-            <IconButton icon="delete" onPress={() => handleDeleteRequest(item.id)} iconColor={theme.colors.error} />
+          <Button onPress={() => handleView(item)} mode="text" compact>{i18n.t('view_in_map')}</Button>
+          <IconButton icon="delete" onPress={() => handleDeleteRequest(item.id)} iconColor={theme.colors.error} accessibilityLabel={i18n.t('offline_delete')} />
         </View>
       )}
     />

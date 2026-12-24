@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { ActivityIndicator, Button, Chip, Dialog, FAB, IconButton, Portal, ProgressBar, Snackbar, Surface, Text, TextInput, useTheme } from 'react-native-paper';
+import { ActivityIndicator, Button, Dialog, FAB, IconButton, Portal, ProgressBar, Snackbar, Surface, Text, TextInput, useTheme } from 'react-native-paper';
 import { useRouter } from 'expo-router';
 import * as Location from 'expo-location';
 import { Directory, Paths } from 'expo-file-system';
@@ -12,6 +12,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import i18n from '../i18n/i18n';
 import { spacing } from '../designTokens';
 import { convertBlobUrlToRawUrl } from '../../utils/url';
+import { computeBoundsCamera } from '../../utils/mapBounds';
 import { computeOfflineTilesForRoute, getOfflineMaps, getOfflineRouteGeoJson, inspectCachedTiles, saveOfflineRouteGeoJson } from '../../utils/offlineMapUtils';
 import { cacheOfflineTileFromUrl } from '../../utils/offlineTileStore.native';
 import { findNearestMissingTile, summarizeOfflineLevels, tileBoundsLatLng, tileCacheKey } from '../../utils/offlineTileCoverage';
@@ -21,17 +22,11 @@ import { fetchIssueById } from '../apis/GitHubAPI';
 import type { RouteIssue } from '../apis/GitHubAPI';
 import { readData } from '../apis/StorageAPI';
 import { trackRouteOpen } from '../../utils/analytics';
-import { buildWearRoutePayload } from '../../shared/wearProtocol';
-import { buildStandardGpx } from '../../utils/gpxExport';
-import { createRouteFilename } from '../../utils/routeFilename';
-import { downloadFile } from '../../utils/FileHelper';
-import { isHikeRecorderSupported, loadHikeRecorderState, pauseHikeRecording, resumeHikeRecording, startHikeRecording, stopHikeRecording } from '../../utils/hikeRecorder.native';
-import type { HikeRecorderState } from '../../utils/hikeRecorder';
-import { summarizeHikeTrack, trackPointsToGeoJson } from '../../utils/hikeTracking';
 
 const OSM_TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 const OSM_ATTRIBUTION = '© OpenStreetMap contributors';
 const OFFLINE_MAPS_KEY = 'offline_maps_metadata';
+const AUTO_CACHE_DEBOUNCE_MS = 250;
 
 export interface MapScreenProps {
   url?: string;
@@ -155,11 +150,15 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const { width: viewportWidth, height: viewportHeight } = useWindowDimensions();
   const mapRef = useRef<MapRef>(null);
   const cameraRef = useRef<CameraRef>(null);
   const locationSubscription = useRef<Location.LocationSubscription | null>(null);
   const abortController = useRef<AbortController | null>(null);
+  const autoCacheTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mounted = useRef(true);
+  const mapReady = useRef(false);
+  const hasFitted = useRef(false);
   const trackedRouteId = useRef<string | null>(null);
   const numericRouteId = Number(routeId);
   const validRouteId = Number.isSafeInteger(numericRouteId) && numericRouteId >= 1;
@@ -171,55 +170,30 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
   const [isOfflineFallback, setIsOfflineFallback] = useState(false);
   const [capturePlan, setCapturePlan] = useState<{ tiles: OfflineTile[]; minZoom: number; maxZoom: number } | null>(null);
   const [cachedKeys, setCachedKeys] = useState<Set<string>>(new Set());
+  const cachedKeysRef = useRef<Set<string>>(new Set());
   const [currentZoom, setCurrentZoom] = useState(2);
   const [viewBounds, setViewBounds] = useState<CaptureViewBounds | null>(null);
   const [captureHudExpanded, setCaptureHudExpanded] = useState(true);
   const [savingOfflineMap, setSavingOfflineMap] = useState(false);
   const [saveDialogVisible, setSaveDialogVisible] = useState(false);
+  const [saveDialogSaved, setSaveDialogSaved] = useState(false);
   const [saveTitle, setSaveTitle] = useState('');
   const [snackbar, setSnackbar] = useState('');
   const [location, setLocation] = useState<[number, number] | null>(null);
   const [cachingVisible, setCachingVisible] = useState(false);
   const [localTilesAvailable, setLocalTilesAvailable] = useState(false);
-  const [hikeState, setHikeState] = useState<HikeRecorderState>({
-    status: 'idle', startedAtMs: null, points: [], offRouteDistanceM: null, isOffRoute: false,
-  });
-  const [hikeNowMs, setHikeNowMs] = useState(Date.now());
-  const [hikeBusy, setHikeBusy] = useState(false);
+
+  useEffect(() => { cachedKeysRef.current = cachedKeys; }, [cachedKeys]);
 
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
+      if (autoCacheTimer.current) clearTimeout(autoCacheTimer.current);
       abortController.current?.abort();
       locationSubscription.current?.remove();
     };
   }, []);
-
-  useEffect(() => {
-    if (mode === 'offline-capture' || !isHikeRecorderSupported()) return;
-    let cancelled = false;
-    const refreshHikeState = async () => {
-      try {
-        const state = await loadHikeRecorderState();
-        if (!cancelled) setHikeState(state);
-      } catch (stateError) {
-        console.warn('Could not load hike recorder state:', stateError);
-      }
-    };
-    void refreshHikeState();
-    const timer = setInterval(() => { void refreshHikeState(); }, 2_000);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-    };
-  }, [mode]);
-
-  useEffect(() => {
-    if (hikeState.status !== 'recording') return;
-    const timer = setInterval(() => setHikeNowMs(Date.now()), 1_000);
-    return () => clearInterval(timer);
-  }, [hikeState.status]);
 
   useEffect(() => {
     let cancelled = false;
@@ -228,6 +202,7 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
       setError(null);
       setGeoJsonData(null);
       setIsOfflineFallback(false);
+      hasFitted.current = false;
       let data: unknown = null;
       if (source === 'offline' && validRouteId) data = await getOfflineRouteGeoJson(numericRouteId);
       if (!data) {
@@ -262,6 +237,41 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
   const routeBounds = useMemo(() => geoJsonData ? getRouteBounds(geoJsonData) : null, [geoJsonData]);
   const captureActive = captureRequested && Boolean(geoJsonData && routeBounds);
 
+  const initialCamera = useMemo(() => {
+    if (!routeBounds) return { center: [139.6917, 35.6895] as [number, number], zoom: 10 };
+    return computeBoundsCamera(
+      routeBounds.cameraBounds,
+      viewportWidth || 390,
+      viewportHeight || 844,
+      { top: insets.top + 112, right: 44, bottom: captureActive ? 232 : 84, left: 44 },
+      captureActive ? 15 : 16,
+    );
+  }, [captureActive, insets.top, routeBounds, viewportHeight, viewportWidth]);
+
+  useEffect(() => {
+    if (routeBounds) setCurrentZoom(Math.round(initialCamera.zoom));
+  }, [initialCamera.zoom, routeBounds]);
+
+  const fitRouteOnce = useCallback(() => {
+    if (!routeBounds || hasFitted.current) return;
+    hasFitted.current = true;
+    const target = computeBoundsCamera(
+      routeBounds.cameraBounds,
+      viewportWidth || 390,
+      viewportHeight || 844,
+      { top: insets.top + 112, right: 44, bottom: captureActive ? 232 : 84, left: 44 },
+      captureActive ? 15 : 16,
+    );
+    cameraRef.current?.jumpTo({ center: target.center, zoom: target.zoom });
+    setCurrentZoom(Math.round(target.zoom));
+  }, [captureActive, insets.top, routeBounds, viewportHeight, viewportWidth]);
+
+  useEffect(() => {
+    if (mapReady.current && routeBounds && !hasFitted.current) {
+      fitRouteOnce();
+    }
+  }, [fitRouteOnce, routeBounds]);
+
   useEffect(() => {
     if (!geoJsonData || !routeBounds || !captureActive) {
       setCapturePlan(null);
@@ -272,7 +282,10 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
       const plan = computeOfflineTilesForRoute(geoJsonData, routeBounds.adapter, 18, 14);
       setCapturePlan(plan);
       void inspectCachedTiles(plan.tiles, { includeSize: false }).then(result => {
-        if (mounted.current) setCachedKeys(result.cachedKeys);
+        if (mounted.current) {
+          setCachedKeys(result.cachedKeys);
+          if (result.cachedKeys.size > 0) setLocalTilesAvailable(true);
+        }
       }).catch(inspectError => console.warn('Could not inspect cached tiles:', inspectError));
     } catch (planError) {
       console.warn('Could not calculate offline tile coverage:', planError);
@@ -281,7 +294,7 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
   }, [captureActive, geoJsonData, routeBounds]);
 
   useEffect(() => {
-    if (source !== 'offline') return;
+    if (source !== 'offline' && !isOfflineFallback && !captureActive) return;
     let cancelled = false;
     const inspectLocalTiles = async () => {
       if (!geoJsonData || !routeBounds) return;
@@ -291,7 +304,7 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
     };
     void inspectLocalTiles().catch(() => undefined);
     return () => { cancelled = true; };
-  }, [capturePlan, geoJsonData, routeBounds, source]);
+  }, [captureActive, capturePlan, geoJsonData, isOfflineFallback, routeBounds, source]);
 
   useEffect(() => {
     if (!geoJsonData || !routeId || (source === 'detail' && standalone !== 'true') || trackedRouteId.current === routeId) return;
@@ -300,31 +313,30 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
     trackRouteOpen(routeId, title ?? '', routeSource);
   }, [geoJsonData, routeId, source, standalone, title]);
 
-  useEffect(() => {
-    if (!routeBounds) return;
-    cameraRef.current?.fitBounds(routeBounds.cameraBounds, {
-      padding: { top: 112, right: 44, bottom: captureActive ? 232 : 76, left: 44 },
-      duration: 0,
-    });
-    const initialCaptureZoomTimer = captureActive ? setTimeout(() => {
-      void mapRef.current?.getZoom().then(zoom => {
-        if (zoom > 15) cameraRef.current?.zoomTo(15, { duration: 0 });
-      }).catch(() => undefined);
-    }, 400) : null;
-    return () => { if (initialCaptureZoomTimer) clearTimeout(initialCaptureZoomTimer); };
-  }, [captureActive, routeBounds]);
-
   const mapStyle = useMemo<StyleSpecification>(() => {
     const localTileTemplate = `${new Directory(Paths.document, 'osm-tiles').uri.replace(/\/$/, '')}/{z}/{x}/{y}.png`;
-    const tiles = source === 'offline' && localTilesAvailable ? [localTileTemplate, OSM_TILE_URL] : [OSM_TILE_URL];
-    return {
-      version: 8 as const,
-      sources: {
-        osm: { type: 'raster' as const, tiles, tileSize: 256, attribution: OSM_ATTRIBUTION },
-      },
-      layers: [{ id: 'osm-raster', type: 'raster' as const, source: 'osm' }],
+    const offlineOnly = (source === 'offline' || isOfflineFallback) && localTilesAvailable;
+    if (offlineOnly) {
+      return {
+        version: 8 as const,
+        sources: {
+          'osm-local': { type: 'raster' as const, tiles: [localTileTemplate], tileSize: 256, minzoom: 14, maxzoom: 18, attribution: OSM_ATTRIBUTION },
+        },
+        layers: [{ id: 'osm-local-raster', type: 'raster' as const, source: 'osm-local' }],
+      };
+    }
+    const sources: StyleSpecification['sources'] = {
+      osm: { type: 'raster' as const, tiles: [OSM_TILE_URL], tileSize: 256, attribution: OSM_ATTRIBUTION },
     };
-  }, [localTilesAvailable, source]);
+    const layers: StyleSpecification['layers'] = [
+      { id: 'osm-raster', type: 'raster' as const, source: 'osm' },
+    ];
+    if (localTilesAvailable) {
+      sources['osm-local'] = { type: 'raster' as const, tiles: [localTileTemplate], tileSize: 256, minzoom: 14, maxzoom: 18, attribution: OSM_ATTRIBUTION };
+      layers.push({ id: 'osm-local-raster', type: 'raster' as const, source: 'osm-local' });
+    }
+    return { version: 8 as const, sources, layers };
+  }, [isOfflineFallback, localTilesAvailable, source]);
 
   const routeTileFeatures = useMemo(() => {
     if (!capturePlan || !viewBounds) return { type: 'FeatureCollection', features: [] } as FeatureCollection;
@@ -357,8 +369,73 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
     const visibleTiles = viewBounds
       ? capturePlan.tiles.filter(tile => tile.z === currentZoom && tileIntersectsView(tile, viewBounds))
       : [];
-    return { levels, cached, total, percent: total ? Math.floor(cached * 100 / total) : 100, visibleTiles };
+    const missingVisible = visibleTiles.filter(tile => !cachedKeys.has(tileCacheKey(tile.z, tile.x, tile.y)));
+    return { levels, cached, total, percent: total ? Math.floor(cached * 100 / total) : 100, visibleTiles, missingVisible };
   }, [cachedKeys, capturePlan, currentZoom, viewBounds]);
+
+  // Automatically cache missing route tiles visible in the current viewport,
+  // matching the Web Service Worker capture experience without manual tapping.
+  const runAutoCache = useCallback(async (plan: OfflineTile[], zoom: number, bounds: CaptureViewBounds) => {
+    if (zoom < 14 || zoom > 18) return;
+    const missing = plan.filter(tile =>
+      tile.z === zoom &&
+      tileIntersectsView(tile, bounds) &&
+      !cachedKeysRef.current.has(tileCacheKey(tile.z, tile.x, tile.y)),
+    );
+    if (missing.length === 0) return;
+
+    abortController.current?.abort();
+    const controller = new AbortController();
+    abortController.current = controller;
+    if (mounted.current) setCachingVisible(true);
+
+    let nextIndex = 0;
+    let cachedCount = 0;
+    const worker = async () => {
+      while (!controller.signal.aborted) {
+        const index = nextIndex++;
+        if (index >= missing.length) return;
+        const tile = missing[index];
+        const key = tileCacheKey(tile.z, tile.x, tile.y);
+        if (cachedKeysRef.current.has(key)) continue;
+        try {
+          await cacheOfflineTileFromUrl(tile, controller.signal);
+          cachedCount += 1;
+          if (mounted.current) {
+            setCachedKeys(previous => {
+              if (previous.has(key)) return previous;
+              const next = new Set(previous);
+              next.add(key);
+              return next;
+            });
+          }
+        } catch (downloadError) {
+          if (!controller.signal.aborted) console.warn('Could not auto-cache tile:', downloadError);
+        }
+      }
+    };
+
+    try {
+      await Promise.all([worker(), worker()]);
+      if (mounted.current && cachedCount > 0) setLocalTilesAvailable(true);
+    } finally {
+      if (abortController.current === controller) {
+        abortController.current = null;
+        if (mounted.current) setCachingVisible(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!captureActive || !capturePlan || !viewBounds) return;
+    if (autoCacheTimer.current) clearTimeout(autoCacheTimer.current);
+    autoCacheTimer.current = setTimeout(() => {
+      void runAutoCache(capturePlan.tiles, currentZoom, viewBounds);
+    }, AUTO_CACHE_DEBOUNCE_MS);
+    return () => {
+      if (autoCacheTimer.current) clearTimeout(autoCacheTimer.current);
+    };
+  }, [captureActive, capturePlan, currentZoom, runAutoCache, viewBounds]);
 
   const handleRegionDidChange = useCallback((event: { nativeEvent: ViewStateChangeEvent }) => {
     const { zoom, bounds } = event.nativeEvent;
@@ -396,48 +473,14 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
     if (!capturePlan) return;
     try {
       const result = await inspectCachedTiles(capturePlan.tiles, { includeSize: false });
-      if (mounted.current) setCachedKeys(result.cachedKeys);
+      if (mounted.current) {
+        setCachedKeys(result.cachedKeys);
+        if (viewBounds) void runAutoCache(capturePlan.tiles, currentZoom, viewBounds);
+      }
     } catch (refreshError) {
       console.warn('Could not refresh cached tile counts:', refreshError);
     }
-  }, [capturePlan]);
-
-  const cacheVisibleTiles = useCallback(async () => {
-    if (!captureStats || cachingVisible || captureStats.visibleTiles.length === 0) return;
-    const missing = captureStats.visibleTiles.filter(tile => !cachedKeys.has(tileCacheKey(tile.z, tile.x, tile.y)));
-    if (missing.length === 0) {
-      setSnackbar('当前视野的路线地图已缓存');
-      return;
-    }
-    setCachingVisible(true);
-    const controller = new AbortController();
-    abortController.current = controller;
-    let nextIndex = 0;
-    let cachedCount = 0;
-    const worker = async () => {
-      while (!controller.signal.aborted) {
-        const index = nextIndex++;
-        if (index >= missing.length) return;
-        try {
-          await cacheOfflineTileFromUrl(missing[index], controller.signal);
-          cachedCount += 1;
-          if (mounted.current) setCachedKeys(previous => new Set([...previous, tileCacheKey(missing[index].z, missing[index].x, missing[index].y)]));
-        } catch (downloadError) {
-          if (!controller.signal.aborted) console.warn('Could not cache a visible tile:', downloadError);
-        }
-      }
-    };
-    try {
-      await Promise.all([worker(), worker()]);
-      if (mounted.current) {
-        if (cachedCount > 0) setLocalTilesAvailable(true);
-        setSnackbar(controller.signal.aborted ? '地图缓存已停止' : `已缓存当前视野 ${cachedCount} 张地图`);
-      }
-    } finally {
-      if (abortController.current === controller) abortController.current = null;
-      if (mounted.current) setCachingVisible(false);
-    }
-  }, [cachedKeys, cachingVisible, captureStats]);
+  }, [capturePlan, currentZoom, runAutoCache, viewBounds]);
 
   const moveToLevel = useCallback((level: OfflineLevelProgress) => {
     if (!capturePlan) return;
@@ -480,77 +523,13 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
       await replaceOfflineTileRefs(route.number, cacheSnapshot.cachedUrls);
       setCachedKeys(cacheSnapshot.cachedKeys);
       setSaveDialogVisible(false);
-      setSnackbar('离线地图包已保存');
+      setSaveDialogSaved(true);
+      setSnackbar(i18n.t('offline_download_complete'));
     } catch (saveError) {
       console.warn('Could not save offline map package:', saveError);
       setSnackbar(i18n.t('offline_download_error'));
     } finally {
       if (mounted.current) setSavingOfflineMap(false);
-    }
-  };
-
-  const handleStartHikeRecording = async () => {
-    if (hikeBusy) return;
-    setHikeBusy(true);
-    try {
-      let activeRoutePayload = null;
-      if (validRouteId && geoJsonData) {
-        try {
-          activeRoutePayload = buildWearRoutePayload(numericRouteId, title || i18n.t('route_label'), geoJsonData);
-        } catch (payloadError) {
-          console.warn('Could not build the off-route reference for this hike:', payloadError);
-        }
-      }
-      setHikeState(await startHikeRecording(activeRoutePayload));
-    } catch (startError) {
-      const message = startError instanceof Error ? startError.message : '';
-      setSnackbar(message.includes('Background location permission')
-        ? i18n.t('hike_background_permission_required')
-        : message.includes('Location permission')
-          ? i18n.t('hike_location_permission_required')
-          : message || i18n.t('hike_start_error'));
-    } finally {
-      setHikeBusy(false);
-    }
-  };
-
-  const handlePauseOrResumeHike = async () => {
-    if (hikeBusy) return;
-    setHikeBusy(true);
-    try {
-      setHikeState(hikeState.status === 'recording'
-        ? await pauseHikeRecording()
-        : await resumeHikeRecording());
-    } catch (recordingError) {
-      const message = recordingError instanceof Error ? recordingError.message : '';
-      setSnackbar(message.includes('Background location permission')
-        ? i18n.t('hike_background_permission_required')
-        : message || i18n.t('hike_start_error'));
-    } finally {
-      setHikeBusy(false);
-    }
-  };
-
-  const handleStopHikeRecording = async () => {
-    if (hikeBusy) return;
-    setHikeBusy(true);
-    try {
-      const points = await stopHikeRecording();
-      setHikeState(await loadHikeRecorderState());
-      if (points.length < 2) {
-        setSnackbar(i18n.t('hike_export_minimum_points'));
-        return;
-      }
-      const exportTitle = `${title || i18n.t('hike_recording')} ${new Date().toLocaleDateString()}`;
-      const geojson = trackPointsToGeoJson(points, exportTitle);
-      const gpx = buildStandardGpx(geojson, { title: exportTitle });
-      await downloadFile(gpx, createRouteFilename(validRouteId ? numericRouteId : 0, exportTitle, 'gpx'), 'application/gpx+xml');
-      setSnackbar(i18n.t('hike_exported'));
-    } catch (stopError) {
-      console.warn('Could not finish or export hike recording:', stopError);
-      setSnackbar(stopError instanceof Error ? stopError.message : i18n.t('detail_export_error'));
-    } finally {
-      setHikeBusy(false);
     }
   };
 
@@ -578,19 +557,6 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
     : { type: 'FeatureCollection', features: [] };
   const captureBottom = Math.max(22, insets.bottom + 12);
   const captureStatsLabel = captureStats ? `(${captureStats.percent}%)` : '(0%)';
-  const hikeSummary = summarizeHikeTrack(hikeState.points);
-  const hikeElapsedEndMs = hikeState.status === 'recording'
-    ? hikeNowMs
-    : hikeState.points[hikeState.points.length - 1]?.timestampMs ?? hikeState.startedAtMs ?? hikeNowMs;
-  const hikeElapsedMs = hikeState.startedAtMs === null ? 0 : Math.max(0, hikeElapsedEndMs - hikeState.startedAtMs);
-  const hikeElapsedLabel = [
-    Math.floor(hikeElapsedMs / 3_600_000),
-    Math.floor((hikeElapsedMs % 3_600_000) / 60_000),
-    Math.floor((hikeElapsedMs % 60_000) / 1_000),
-  ].map(value => String(value).padStart(2, '0')).join(':');
-  const hikeDistanceLabel = hikeSummary.distanceM < 1_000
-    ? `${Math.round(hikeSummary.distanceM)} m`
-    : `${(hikeSummary.distanceM / 1_000).toFixed(2)} km`;
 
   return (
     <View style={styles.container}>
@@ -599,24 +565,28 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
         mapStyle={mapStyle}
         style={StyleSheet.absoluteFill}
         scaleBar={false}
+        onDidFinishLoadingMap={() => {
+          mapReady.current = true;
+          fitRouteOnce();
+        }}
         onRegionDidChange={handleRegionDidChange}
       >
         <Camera
           ref={cameraRef}
-          initialViewState={{ center: routeBounds?.center ?? [0, 20], zoom: 2 }}
+          initialViewState={initialCamera}
           maxZoom={18}
         />
         <GeoJSONSource id="route-geometry" data={geoJsonData}>
           <Layer
             id="route-line"
             type="line"
-            filter={['in', ['geometry-type'], 'LineString']}
+            filter={['any', ['==', ['geometry-type'], 'LineString'], ['==', ['geometry-type'], 'MultiLineString']]}
             paint={{ 'line-color': theme.colors.primary, 'line-width': 4 } as any}
           />
           <Layer
             id="route-waypoints"
             type="circle"
-            filter={['in', ['geometry-type'], 'Point']}
+            filter={['==', ['geometry-type'], 'Point']}
             paint={{ 'circle-radius': 5, 'circle-color': theme.colors.primary, 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2 }}
           />
         </GeoJSONSource>
@@ -637,14 +607,25 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
       <FAB icon="arrow-left" size="small" style={[styles.backFab, { top: insets.top + 12, backgroundColor: theme.colors.surface }]} onPress={() => router.back()} accessibilityLabel={i18n.t('back')} />
       <FAB icon="crosshairs-gps" size="small" style={[styles.locateFab, { top: insets.top + 12, backgroundColor: theme.colors.surface }]} onPress={handleLocateMe} accessibilityLabel={i18n.t('map_locate_me')} />
 
+      {!captureActive && (
+        <Button
+          mode="contained"
+          icon="record-circle-outline"
+          style={[styles.recordRouteBtn, { bottom: Math.max(22, insets.bottom + 12) }]}
+          onPress={() => router.push({ pathname: '/app/record', params: { url, title, routeId } })}
+        >
+          {i18n.t('record_start_from_map')}
+        </Button>
+      )}
+
       {captureActive && captureStats && (
         <>
           <Surface style={[styles.captureHud, { top: insets.top + 68, backgroundColor: theme.colors.surface }]} elevation={3}>
             <View style={styles.captureHeader}>
               <Text variant="titleSmall" numberOfLines={1} style={styles.captureTitle}>{title || i18n.t('route_label')}</Text>
-              <Surface style={styles.zoomBadge} elevation={0}><Text variant="labelMedium">地图 z{currentZoom}</Text></Surface>
+              <Surface style={styles.zoomBadge} elevation={0}><Text variant="labelMedium">{i18n.t('offline_current_zoom', { zoom: currentZoom })}</Text></Surface>
               <IconButton icon="refresh" size={19} onPress={handleRefreshTiles} accessibilityLabel={i18n.t('retry')} />
-              <IconButton icon={captureHudExpanded ? 'chevron-up' : 'chevron-down'} size={19} onPress={() => setCaptureHudExpanded(value => !value)} accessibilityLabel={captureHudExpanded ? '收起图层进度' : '展开图层进度'} />
+              <IconButton icon={captureHudExpanded ? 'chevron-up' : 'chevron-down'} size={19} onPress={() => setCaptureHudExpanded(value => !value)} accessibilityLabel={i18n.t(captureHudExpanded ? 'offline_hud_collapse' : 'offline_hud_expand')} />
             </View>
             <View style={styles.progressRow}>
               <Text variant="labelSmall">{captureStats.percent}%</Text>
@@ -655,76 +636,56 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
               <View style={styles.levelsRow}>
                 {captureStats.levels.map(level => {
                   const color = level.complete ? '#238a4d' : theme.colors.onSurfaceVariant;
+                  const levelKey = level.complete
+                    ? 'offline_level_complete'
+                    : level.zoom === currentZoom
+                      ? 'offline_level_current'
+                      : 'offline_level_incomplete';
                   return (
                     <Pressable key={level.zoom} onPress={() => moveToLevel(level)} style={[styles.levelPill, { backgroundColor: theme.colors.surfaceVariant }]}>
-                      <Text variant="labelSmall" numberOfLines={1} style={{ color }}>{level.complete ? '✓' : '●'} z{level.zoom} {level.cached}/{level.total}</Text>
+                      <Text variant="labelSmall" numberOfLines={1} style={{ color, fontSize: 10 }}>{i18n.t(levelKey, { zoom: level.zoom, cached: level.cached, total: level.total })}</Text>
                     </Pressable>
                   );
                 })}
               </View>
             )}
           </Surface>
-          <View style={[styles.captureActions, { bottom: captureBottom + 62 }]}>
-            <IconButton icon="minus" size={20} mode="contained-tonal" onPress={() => zoomBy(-1)} accessibilityLabel="缩小一级" />
-            <IconButton icon="plus" size={20} mode="contained-tonal" onPress={() => zoomBy(1)} accessibilityLabel="放大一级" />
-            <Button mode="contained-tonal" icon="download" compact loading={cachingVisible} disabled={cachingVisible || captureStats.visibleTiles.length === 0} onPress={cacheVisibleTiles}>
-              缓存当前视野
-            </Button>
+          <View style={[styles.captureBottomRow, { bottom: captureBottom + 56 }]}>
+            {(cachingVisible || (captureStats.visibleTiles.length > 0 && captureStats.missingVisible.length === 0)) && (
+              <Surface style={[styles.cacheStatusPill, { backgroundColor: theme.colors.surface }]} elevation={2}>
+                {cachingVisible && <ActivityIndicator size={14} />}
+                <Text variant="labelSmall" style={{ color: cachingVisible ? theme.colors.onSurface : '#238a4d' }}>
+                  {i18n.t(cachingVisible ? 'record_auto_caching' : 'record_viewport_cached')}
+                </Text>
+              </Surface>
+            )}
+            <Surface style={[styles.zoomControls, { backgroundColor: theme.colors.surface }]} elevation={2}>
+              <IconButton icon="minus" size={20} onPress={() => zoomBy(-1)} accessibilityLabel={i18n.t('offline_zoom_out_accessibility')} />
+              <IconButton icon="plus" size={20} onPress={() => zoomBy(1)} accessibilityLabel={i18n.t('offline_zoom_in_accessibility')} />
+            </Surface>
           </View>
           <Button mode="contained" style={[styles.saveButton, { bottom: captureBottom }]} onPress={openSaveDialog}>
-            保存离线地图包 {captureStatsLabel}
+            {i18n.t('offline_save_package')} {captureStatsLabel}
           </Button>
         </>
       )}
 
-      {mode !== 'offline-capture' && isHikeRecorderSupported() && (
-        <Surface style={[styles.hikeHud, { bottom: Math.max(16, insets.bottom + 12), backgroundColor: theme.colors.surface }]} elevation={3}>
-          <View style={styles.hikeHudHeader}>
-            <Text variant="titleSmall" style={styles.hikeHudTitle}>{i18n.t('hike_recording')}</Text>
-            {hikeState.isOffRoute && (
-              <Chip compact icon="alert" style={styles.offRouteChip} textStyle={styles.offRouteChipText}>
-                {i18n.t('hike_off_route', { distance: Math.round(hikeState.offRouteDistanceM ?? 0) })}
-              </Chip>
-            )}
-          </View>
-          {hikeState.status === 'idle' ? (
-            <Button mode="contained" compact icon="record-circle-outline" loading={hikeBusy} disabled={hikeBusy} onPress={() => void handleStartHikeRecording()}>
-              {i18n.t('hike_start')}
-            </Button>
-          ) : (
-            <>
-              <Text variant="labelMedium" style={styles.hikeStats}>
-                {hikeElapsedLabel} · {hikeDistanceLabel} · {i18n.t('hike_points', { count: hikeSummary.pointCount })}
-              </Text>
-              <View style={styles.hikeButtons}>
-                <Button mode="outlined" compact icon={hikeState.status === 'recording' ? 'pause' : 'play'} loading={hikeBusy} disabled={hikeBusy} onPress={() => void handlePauseOrResumeHike()}>
-                  {hikeState.status === 'recording' ? i18n.t('hike_pause') : i18n.t('hike_resume')}
-                </Button>
-                <Button mode="contained" compact icon="stop" disabled={hikeBusy} onPress={() => void handleStopHikeRecording()}>
-                  {i18n.t('hike_stop')}
-                </Button>
-              </View>
-            </>
-          )}
-        </Surface>
-      )}
-
       {isOfflineFallback && <Surface style={[styles.fallbackBanner, { top: insets.top + 68, backgroundColor: theme.colors.surface }]}><Text variant="labelMedium">{i18n.t('map_offline_fallback', { defaultValue: 'Using the saved offline route.' })}</Text></Surface>}
       {error ? <Snackbar visible onDismiss={() => setError(null)}>{error}</Snackbar> : null}
-      {snackbar ? <Snackbar visible onDismiss={() => setSnackbar('')} action={snackbar.includes('已保存') ? { label: '查看离线地图', onPress: () => router.push('/app/offline') } : undefined}>{snackbar}</Snackbar> : null}
+      {snackbar ? <Snackbar visible onDismiss={() => { setSnackbar(''); setSaveDialogSaved(false); }} action={saveDialogSaved ? { label: i18n.t('offline_view_saved'), onPress: () => router.push('/app/offline') } : undefined}>{snackbar}</Snackbar> : null}
 
       <Portal>
         <Dialog visible={saveDialogVisible} onDismiss={() => setSaveDialogVisible(false)}>
-          <Dialog.Title>保存离线地图包</Dialog.Title>
+          <Dialog.Title>{i18n.t('offline_save_dialog_title')}</Dialog.Title>
           <Dialog.Content>
-            <TextInput label="地图包名称" value={saveTitle} onChangeText={setSaveTitle} mode="outlined" />
+            <TextInput label={i18n.t('offline_save_title_label')} value={saveTitle} onChangeText={setSaveTitle} mode="outlined" />
             {captureStats && captureStats.percent < 100 && (
-              <Text variant="bodySmall" style={styles.partialWarning}>目前已缓存 {captureStats.percent}%，地图包会保留已下载部分，缺少的地图可之后继续缓存。</Text>
+              <Text variant="bodySmall" style={styles.partialWarning}>{i18n.t('offline_save_partial_warning', { percent: captureStats.percent, cached: captureStats.cached, total: captureStats.total })}</Text>
             )}
           </Dialog.Content>
           <Dialog.Actions>
             <Button onPress={() => setSaveDialogVisible(false)}>{i18n.t('cancel')}</Button>
-            <Button loading={savingOfflineMap} disabled={savingOfflineMap || !saveTitle.trim()} onPress={confirmSaveOfflineMap}>{i18n.t('save')}</Button>
+            <Button loading={savingOfflineMap} disabled={savingOfflineMap || !saveTitle.trim()} onPress={confirmSaveOfflineMap}>{i18n.t('offline_save_confirm')}</Button>
           </Dialog.Actions>
         </Dialog>
       </Portal>
@@ -737,6 +698,7 @@ const styles = StyleSheet.create({
   center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   backFab: { position: 'absolute', left: 14, zIndex: 10 },
   locateFab: { position: 'absolute', right: 14, zIndex: 10 },
+  recordRouteBtn: { position: 'absolute', alignSelf: 'center', zIndex: 9, borderRadius: 999 },
   captureHud: { position: 'absolute', left: 12, right: 12, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 14, zIndex: 8 },
   captureHeader: { minHeight: 38, flexDirection: 'row', alignItems: 'center' },
   captureTitle: { flex: 1, marginLeft: 6 },
@@ -745,16 +707,11 @@ const styles = StyleSheet.create({
   progressBar: { flex: 1, height: 7, borderRadius: 8 },
   levelsRow: { flexDirection: 'row', gap: 4, paddingHorizontal: 2, paddingBottom: 5 },
   levelPill: { flex: 1, minWidth: 0, alignItems: 'center', justifyContent: 'center', paddingVertical: 7, paddingHorizontal: 2, borderRadius: 999 },
-  captureActions: { position: 'absolute', right: 10, zIndex: 8, flexDirection: 'row', alignItems: 'center', gap: 2 },
+  captureBottomRow: { position: 'absolute', left: 16, right: 16, zIndex: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  cacheStatusPill: { flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 7 },
+  zoomControls: { flexDirection: 'row', alignItems: 'center', borderRadius: 999, marginLeft: 'auto' },
   saveButton: { position: 'absolute', left: 16, right: 16, zIndex: 8 },
   fallbackBanner: { position: 'absolute', left: 80, right: 80, padding: 10, borderRadius: 10, alignItems: 'center' },
-  hikeHud: { position: 'absolute', left: 12, right: 12, paddingHorizontal: 12, paddingVertical: 9, borderRadius: 14, zIndex: 8 },
-  hikeHudHeader: { minHeight: 30, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  hikeHudTitle: { flex: 1 },
-  hikeStats: { marginTop: 1, marginBottom: 6 },
-  hikeButtons: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8 },
-  offRouteChip: { backgroundColor: '#ffe4dc', maxWidth: '72%' },
-  offRouteChipText: { color: '#8a280e' },
   partialWarning: { marginTop: spacing.sm },
 });
 

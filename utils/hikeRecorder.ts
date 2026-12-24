@@ -4,6 +4,9 @@ import type { TrackPoint } from './hikeTracking';
 export interface HikeRecorderState {
   status: 'idle' | 'recording' | 'paused';
   startedAtMs: number | null;
+  pausedAtMs?: number | null;
+  pausedDurationMs?: number;
+  backgroundLocationGranted?: boolean;
   points: TrackPoint[];
   offRouteDistanceM: number | null;
   isOffRoute: boolean;

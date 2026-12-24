@@ -4,6 +4,7 @@ import { useRouter } from 'expo-router';
 import { StyleSheet, View, ScrollView, Alert, Platform, Pressable, useWindowDimensions, KeyboardAvoidingView, BackHandler } from 'react-native';
 import { Image } from 'expo-image';
 import * as DocumentPicker from 'expo-document-picker';
+import { File as ExpoFile } from 'expo-file-system';
 import * as ImagePicker from "expo-image-picker";
 import * as ImageManipulator from 'expo-image-manipulator';
 import DateTimePicker from '@react-native-community/datetimepicker';
@@ -179,6 +180,7 @@ export default function ShareScreen() {
         type: '*/*',
         multiple: false,
         base64: false,
+        copyToCacheDirectory: true,
       });
 
       if (importSeqRef.current !== importSeq) return;
@@ -271,9 +273,13 @@ export default function ShareScreen() {
           reader.readAsText(file);
         });
       } else {
-        const response = await fetch(asset.uri);
-        if (!response.ok) throw new Error('File read failed');
-        content = await response.text();
+        try {
+          content = await new ExpoFile(asset.uri).text();
+        } catch {
+          const response = await fetch(asset.uri);
+          if (!response.ok) throw new Error('File read failed');
+          content = await response.text();
+        }
       }
       if (importSeqRef.current !== importSeq) return;
       const actualBytes = new TextEncoder().encode(content).byteLength;
@@ -306,28 +312,33 @@ export default function ShareScreen() {
         'Sorry, we need camera roll permission to upload images.',
       );
     } else {
-      const result = await ImagePicker.launchImageLibraryAsync({
-        base64: false,
-      });
-      if (!result.canceled && result.assets && result.assets.length > 0) {
-        const asset = result.assets[0];
-        const maxDimension = 1600;
-        const resize: ImageManipulator.Action[] = Math.max(asset.width, asset.height) > maxDimension
-          ? [{ resize: asset.width >= asset.height ? { width: maxDimension } : { height: maxDimension } }]
-          : [];
-        const processedImage = await ImageManipulator.manipulateAsync(
-          asset.uri,
-          resize,
-          {
-            compress: 0.82,
-            format: ImageManipulator.SaveFormat.JPEG,
-            base64: true,
-          },
-        );
-        if (!processedImage.base64) throw new Error('Could not prepare the selected image for upload.');
-        updateRouteData('imgUri', processedImage.uri);
-        updateRouteData('imgBase64', processedImage.base64);
-        updateRouteData('imgMimeType', 'image/jpeg');
+      try {
+        const result = await ImagePicker.launchImageLibraryAsync({
+          base64: false,
+        });
+        if (!result.canceled && result.assets && result.assets.length > 0) {
+          const asset = result.assets[0];
+          const maxDimension = 1600;
+          const resize: ImageManipulator.Action[] = Math.max(asset.width, asset.height) > maxDimension
+            ? [{ resize: asset.width >= asset.height ? { width: maxDimension } : { height: maxDimension } }]
+            : [];
+          const processedImage = await ImageManipulator.manipulateAsync(
+            asset.uri,
+            resize,
+            {
+              compress: 0.82,
+              format: ImageManipulator.SaveFormat.JPEG,
+              base64: true,
+            },
+          );
+          if (!processedImage.base64) throw new Error('Could not prepare the selected image for upload.');
+          updateRouteData('imgUri', processedImage.uri);
+          updateRouteData('imgBase64', processedImage.base64);
+          updateRouteData('imgMimeType', 'image/jpeg');
+        }
+      } catch (error) {
+        console.warn('Failed to process selected image:', error);
+        onToggleSnackBar(i18n.t('share_upload_failed'));
       }
     }
   };

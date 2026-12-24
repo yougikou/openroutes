@@ -36,6 +36,7 @@ jobs:
   android-apk:
     if: github.event_name == 'push' || inputs.platform == 'all' || inputs.platform == 'android'
     runs-on: ubuntu-latest
+    timeout-minutes: 35
     env:
       EXPO_PUBLIC_GITHUB_OWNER: ${{ secrets.EXPO_PUBLIC_GITHUB_OWNER || '' }}
       EXPO_PUBLIC_GITHUB_REPO: ${{ secrets.EXPO_PUBLIC_GITHUB_REPO || '' }}
@@ -77,15 +78,24 @@ jobs:
           if [ -n "$CONFIGURED_WORKER_URL" ]; then
             printf 'EXPO_PUBLIC_GITHUB_AUTH_WORKER_URL=%s\n' "$CONFIGURED_WORKER_URL" >> "$GITHUB_ENV"
           fi
+          if [ -z "$CONFIGURED_NATIVE_CLIENT_ID" ] || [ -z "$CONFIGURED_WORKER_URL" ]; then
+            echo "::warning::EXPO_PUBLIC_GITHUB_NATIVE_CLIENT_ID or EXPO_PUBLIC_GITHUB_AUTH_WORKER_URL is not configured; native GitHub OAuth will be unavailable."
+          fi
 
-      - name: Strip Web-only baseUrl for native build
+      - name: Configure native build metadata
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
         run: |
           node -e '
             const fs = require("fs");
             const cfg = JSON.parse(fs.readFileSync("app.json", "utf8"));
-            if (cfg.expo && cfg.expo.experiments) {
-              delete cfg.expo.experiments.baseUrl;
-              if (Object.keys(cfg.expo.experiments).length === 0) delete cfg.expo.experiments;
+            if (cfg.expo) {
+              if (cfg.expo.experiments) {
+                delete cfg.expo.experiments.baseUrl;
+                if (Object.keys(cfg.expo.experiments).length === 0) delete cfg.expo.experiments;
+              }
+              cfg.expo.ios = { ...cfg.expo.ios, buildNumber: String(process.env.BUILD_NUMBER) };
+              cfg.expo.android = { ...cfg.expo.android, versionCode: Number(process.env.BUILD_NUMBER) };
             }
             fs.writeFileSync("app.json", JSON.stringify(cfg, null, 2) + "\n");
           '
@@ -187,6 +197,7 @@ jobs:
   ios-build:
     if: github.event_name == 'push' || inputs.platform == 'all' || inputs.platform == 'ios'
     runs-on: macos-15
+    timeout-minutes: 45
     env:
       EXPO_PUBLIC_GITHUB_OWNER: ${{ secrets.EXPO_PUBLIC_GITHUB_OWNER || '' }}
       EXPO_PUBLIC_GITHUB_REPO: ${{ secrets.EXPO_PUBLIC_GITHUB_REPO || '' }}
@@ -222,15 +233,24 @@ jobs:
           if [ -n "$CONFIGURED_WORKER_URL" ]; then
             printf 'EXPO_PUBLIC_GITHUB_AUTH_WORKER_URL=%s\n' "$CONFIGURED_WORKER_URL" >> "$GITHUB_ENV"
           fi
+          if [ -z "$CONFIGURED_NATIVE_CLIENT_ID" ] || [ -z "$CONFIGURED_WORKER_URL" ]; then
+            echo "::warning::EXPO_PUBLIC_GITHUB_NATIVE_CLIENT_ID or EXPO_PUBLIC_GITHUB_AUTH_WORKER_URL is not configured; native GitHub OAuth will be unavailable."
+          fi
 
-      - name: Strip Web-only baseUrl for native build
+      - name: Configure native build metadata
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
         run: |
           node -e '
             const fs = require("fs");
             const cfg = JSON.parse(fs.readFileSync("app.json", "utf8"));
-            if (cfg.expo && cfg.expo.experiments) {
-              delete cfg.expo.experiments.baseUrl;
-              if (Object.keys(cfg.expo.experiments).length === 0) delete cfg.expo.experiments;
+            if (cfg.expo) {
+              if (cfg.expo.experiments) {
+                delete cfg.expo.experiments.baseUrl;
+                if (Object.keys(cfg.expo.experiments).length === 0) delete cfg.expo.experiments;
+              }
+              cfg.expo.ios = { ...cfg.expo.ios, buildNumber: String(process.env.BUILD_NUMBER) };
+              cfg.expo.android = { ...cfg.expo.android, versionCode: Number(process.env.BUILD_NUMBER) };
             }
             fs.writeFileSync("app.json", JSON.stringify(cfg, null, 2) + "\n");
           '
@@ -345,6 +365,7 @@ jobs:
     needs: [android-apk, ios-build]
     if: always() && (needs.android-apk.result == 'success' || needs.ios-build.result == 'success')
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
@@ -402,12 +423,29 @@ jobs:
             exit 1
           fi
 
+          CHECKSUMS_MD=""
+          for asset in "${ASSETS[@]}"; do
+            HASH="$(sha256sum "$asset" | awk '{print $1}')"
+            SIZE_MB="$(awk -v b="$(stat -c%s "$asset")" 'BEGIN { printf "%.1f MB", b / 1048576 }')"
+            CHECKSUMS_MD="${CHECKSUMS_MD}\n- \`$(basename "$asset")\` (${SIZE_MB}) — \`sha256:${HASH}\`"
+          done
+
+          NOTES="$(printf "Automated native build #%s (\`%s\`) from GitHub Actions run %s (%s/%s/actions/runs/%s).\n\n### Artifacts%b" \
+            "${{ github.run_number }}" \
+            "${{ github.sha }}" \
+            "${{ github.run_id }}" \
+            "${{ github.server_url }}" \
+            "${{ github.repository }}" \
+            "${{ github.run_id }}" \
+            "$CHECKSUMS_MD")"
+
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "${ASSETS[@]}" --clobber
+            gh release edit "$TAG" --notes "$NOTES"
           else
             gh release create "$TAG" "${ASSETS[@]}" \
               --target "${{ github.sha }}" \
               --prerelease \
-              --title "OpenRoutes ${TAG} (Android & iOS)" \
-              --notes "Automated native build from GitHub Actions run ${{ github.run_id }} (${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})."
+              --title "OpenRoutes ${TAG} (Build #${{ github.run_number }})" \
+              --notes "$NOTES"
           fi

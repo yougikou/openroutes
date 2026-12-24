@@ -2,7 +2,7 @@
   "expo": {
     "name": "openroutes",
     "slug": "openroutes",
-    "version": "1.8.3",
+    "version": "1.9.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",

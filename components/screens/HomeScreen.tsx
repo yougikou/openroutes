@@ -409,6 +409,7 @@ const HomeScreen = (): React.ReactElement => {
 
             {/* Action Buttons */}
             <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+              <IconButton icon="record-circle-outline" accessibilityLabel={i18n.t('record_title')} onPress={() => router.push('/app/record')} />
               <IconButton icon="refresh" accessibilityLabel={i18n.t('retry')} onPress={() => resetAndLoad(searchQuery)} />
               <Appbar.Action icon="github" color={githubToken ? theme.colors.primary : theme.colors.outline} accessibilityLabel={i18n.t('setting_account')} onPress={() => router.push('/app/setting')} />
             </View>

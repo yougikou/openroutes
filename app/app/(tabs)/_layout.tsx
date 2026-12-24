@@ -7,6 +7,7 @@ import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import i18n from '../../../components/i18n/i18n';
 import { useLanguage } from '../../../components/i18n/LanguageContext';
 import { readData, storeData } from '../../../components/apis/StorageAPI';
+import ActiveHikeBanner from '../../../components/ActiveHikeBanner';
 
 export default function TabLayout() {
   const { locale } = useLanguage();
@@ -130,6 +131,7 @@ export default function TabLayout() {
         }}
       />
     </Tabs>
+    <ActiveHikeBanner bottomOffset={isWide ? 16 : 66 + bottomInset} />
     {isWide ? (
       <Surface
         elevation={2}

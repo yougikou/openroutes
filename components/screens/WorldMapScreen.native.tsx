@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet, View, useWindowDimensions } from 'react-native';
 import { ActivityIndicator, FAB, Snackbar, Surface, Text, useTheme } from 'react-native-paper';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useRouter } from 'expo-router';
 import * as Location from 'expo-location';
 import { Camera, GeoJSONSource, Layer, Map as MapView } from '@maplibre/maplibre-react-native';
 import type { CameraRef, GeoJSONSourceRef, PressEventWithFeatures } from '@maplibre/maplibre-react-native';
@@ -9,10 +10,12 @@ import type { Feature, FeatureCollection, Point } from 'geojson';
 import MapRouteCard from '../MapRouteCard';
 import MapFilterBar from '../MapFilterBar';
 import { FilterState, filterRoutes } from '../../utils/filterUtils';
+import { computeBoundsCamera } from '../../utils/mapBounds';
 import i18n from '../i18n/i18n';
 
 const OSM_STYLE = {
   version: 8 as const,
+  glyphs: 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf',
   sources: {
     osm: {
       type: 'raster' as const,
@@ -50,12 +53,15 @@ const cleanIndex = (value: unknown): FeatureCollection | null => {
 
 const WorldMapScreen: React.FC = () => {
   const theme = useTheme();
+  const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { width: viewportWidth, height: viewportHeight } = useWindowDimensions();
   const mapRef = useRef<GeoJSONSourceRef>(null);
   const cameraRef = useRef<CameraRef>(null);
   const locationSubscription = useRef<Location.LocationSubscription | null>(null);
   const mounted = useRef(true);
   const fitOnce = useRef(false);
+  const mapReady = useRef(false);
   const [geoData, setGeoData] = useState<FeatureCollection | null>(null);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState('');
@@ -108,18 +114,46 @@ const WorldMapScreen: React.FC = () => {
   const filteredRoutes = useMemo(() => geoData ? filterRoutes(geoData.features, filters) : [], [filters, geoData]);
   const markerData = useMemo(() => ({ type: 'FeatureCollection', features: filteredRoutes }) as FeatureCollection, [filteredRoutes]);
 
-  useEffect(() => {
-    if (!geoData || fitOnce.current || geoData.features.length === 0) return;
-    const coordinates = geoData.features.map(feature => feature.geometry.type === 'Point' ? feature.geometry.coordinates : null).filter(Boolean) as [number, number][];
-    if (!coordinates.length) return;
+  const routeExtentBounds = useMemo<[number, number, number, number] | null>(() => {
+    if (!geoData || geoData.features.length === 0) return null;
+    const coordinates = geoData.features
+      .map(feature => feature.geometry.type === 'Point' ? feature.geometry.coordinates : null)
+      .filter(Boolean) as [number, number][];
+    if (!coordinates.length) return null;
     const lngs = coordinates.map(point => point[0]);
     const lats = coordinates.map(point => point[1]);
-    cameraRef.current?.fitBounds([Math.min(...lngs), Math.min(...lats), Math.max(...lngs), Math.max(...lats)], {
-      padding: { top: 70, right: 54, bottom: 120, left: 54 },
-      duration: 0,
-    });
-    fitOnce.current = true;
+    return [Math.min(...lngs), Math.min(...lats), Math.max(...lngs), Math.max(...lats)];
   }, [geoData]);
+
+  const initialCamera = useMemo(() => {
+    if (!routeExtentBounds) return { center: [137.0, 36.5] as [number, number], zoom: 4.5 };
+    return computeBoundsCamera(
+      routeExtentBounds,
+      viewportWidth || 390,
+      viewportHeight || 844,
+      { top: insets.top + 70, right: 54, bottom: 120, left: 54 },
+      8,
+    );
+  }, [insets.top, routeExtentBounds, viewportHeight, viewportWidth]);
+
+  const fitRouteExtent = useCallback(() => {
+    if (!routeExtentBounds || fitOnce.current) return;
+    const target = computeBoundsCamera(
+      routeExtentBounds,
+      viewportWidth || 390,
+      viewportHeight || 844,
+      { top: insets.top + 70, right: 54, bottom: 120, left: 54 },
+      8,
+    );
+    cameraRef.current?.jumpTo({ center: target.center, zoom: target.zoom });
+    fitOnce.current = true;
+  }, [insets.top, routeExtentBounds, viewportHeight, viewportWidth]);
+
+  useEffect(() => {
+    if (mapReady.current && routeExtentBounds && !fitOnce.current) {
+      fitRouteExtent();
+    }
+  }, [fitRouteExtent, routeExtentBounds]);
 
   const handleMarkerPress = useCallback((event: { nativeEvent: PressEventWithFeatures }) => {
     const nativeEvent = event.nativeEvent as PressEventWithFeatures & { stopPropagation?: () => void };
@@ -133,9 +167,24 @@ const WorldMapScreen: React.FC = () => {
     if (properties.cluster) {
       const clusterId = Number(properties.cluster_id);
       const center = feature.geometry.type === 'Point' ? feature.geometry.coordinates as [number, number] : nativeEvent.lngLat;
+      const openLeaves = async () => {
+        try {
+          const leaves = await mapRef.current?.getClusterLeaves(clusterId, 50, 0);
+          const routes = (leaves ?? [])
+            .map(leaf => routeMap.get(String(leaf.properties?.id ?? leaf.id ?? '')))
+            .filter(Boolean);
+          if (routes.length > 0 && mounted.current) setSelectedRoutes(routes);
+        } catch {
+          // Ignore leaf fetch failures.
+        }
+      };
       void mapRef.current?.getClusterExpansionZoom(clusterId).then(zoom => {
-        cameraRef.current?.easeTo({ center, zoom, duration: 450 });
-      }).catch(() => cameraRef.current?.easeTo({ center, zoom: 5, duration: 450 }));
+        if (zoom >= 13) {
+          void openLeaves();
+        } else {
+          cameraRef.current?.easeTo({ center, zoom: Math.min(zoom + 0.5, 16), duration: 400 });
+        }
+      }).catch(() => void openLeaves());
       return;
     }
     const routeId = String(properties.id ?? feature.id ?? '');
@@ -178,14 +227,19 @@ const WorldMapScreen: React.FC = () => {
         mapStyle={OSM_STYLE}
         style={StyleSheet.absoluteFill}
         onPress={() => setFilterVisible(false)}
+        onDidFinishLoadingMap={() => {
+          mapReady.current = true;
+          fitRouteExtent();
+        }}
       >
-        <Camera ref={cameraRef} initialViewState={{ center: [0, 20], zoom: 2 }} maxZoom={18} />
+        <Camera ref={cameraRef} initialViewState={initialCamera} maxZoom={18} />
         <GeoJSONSource
           ref={mapRef}
           id="world-routes"
           data={markerData}
           cluster
           clusterRadius={50}
+          clusterMaxZoom={12}
           onPress={handleMarkerPress}
         >
           <Layer
@@ -203,7 +257,13 @@ const WorldMapScreen: React.FC = () => {
             id="route-cluster-count"
             type="symbol"
             filter={['has', 'point_count']}
-            layout={{ 'text-field': ['get', 'point_count_abbreviated'], 'text-size': 12, 'text-allow-overlap': true }}
+            layout={{
+              'text-field': ['get', 'point_count_abbreviated'],
+              'text-font': ['Open Sans Semibold'],
+              'text-size': 12,
+              'text-allow-overlap': true,
+              'text-ignore-placement': true,
+            }}
             paint={{ 'text-color': '#ffffff' }}
           />
           <Layer
@@ -224,6 +284,7 @@ const WorldMapScreen: React.FC = () => {
       <Surface style={[styles.routeCountBadge, { top: insets.top + 12, backgroundColor: theme.colors.surface }]} elevation={2}>
         <Text variant="labelLarge" style={{ color: theme.colors.onSurface }}>{filteredRoutes.length} {i18n.t(filteredRoutes.length === 1 ? 'map_route' : 'map_routes')}</Text>
       </Surface>
+      <FAB icon="record-circle-outline" style={[styles.recordFab, { backgroundColor: theme.colors.surface }]} onPress={() => router.push('/app/record')} accessibilityLabel={i18n.t('record_title')} size="small" />
       <FAB icon="crosshairs-gps" style={[styles.locateFab, { backgroundColor: theme.colors.surface }]} onPress={handleLocateMe} accessibilityLabel={i18n.t('map_locate_me')} size="small" />
       <FAB icon="refresh" style={[styles.reloadFab, { backgroundColor: theme.colors.surface }]} onPress={() => void loadRoutesIndex()} loading={loading} accessibilityLabel={i18n.t('retry')} size="small" />
       {loading && !geoData && <View style={styles.loading}><ActivityIndicator size="large" /></View>}
@@ -236,6 +297,7 @@ const WorldMapScreen: React.FC = () => {
 const styles = StyleSheet.create({
   container: { flex: 1, position: 'relative' },
   loading: { ...StyleSheet.absoluteFillObject, justifyContent: 'center', alignItems: 'center' },
+  recordFab: { position: 'absolute', bottom: 200, right: 16, zIndex: 10 },
   locateFab: { position: 'absolute', bottom: 140, right: 16, zIndex: 10 },
   reloadFab: { position: 'absolute', bottom: 80, right: 16, zIndex: 10 },
   routeCountBadge: { position: 'absolute', top: 16, right: 16, zIndex: 10, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 9 },
