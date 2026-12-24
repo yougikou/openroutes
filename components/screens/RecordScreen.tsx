@@ -194,7 +194,7 @@ export default function RecordScreen({ url, title, routeId }: RecordScreenProps)
             actions={[
               {
                 label: 'App Releases',
-                onPress: () => { void Linking.openURL('https://github.com/yougikou/openroutes/releases/latest'); },
+                onPress: () => { void Linking.openURL('https://github.com/yougikou/openroutes/releases'); },
               },
             ]}
           >
