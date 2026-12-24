@@ -67,6 +67,7 @@ const HomeScreen = (): React.ReactElement => {
   const [snackbar, setSnackbar] = useState<SnackbarState>(INITIAL_SNACKBAR_STATE);
   const [isUsageNoticeVisible, setIsUsageNoticeVisible] = useState(false);
   const listRef = useRef<FlashListRef<RouteIssue> | null>(null);
+  const webScrollRef = useRef<ScrollView | null>(null);
   const requestIdRef = useRef(0);
   const isLoadingRef = useRef(false);
   const pendingRestoreOffsetRef = useRef<number | null>(null);
@@ -217,7 +218,11 @@ const HomeScreen = (): React.ReactElement => {
     restoreFrameRef.current = requestAnimationFrame(() => {
       restoreFrameRef.current = requestAnimationFrame(() => {
         if (pendingRestoreOffsetRef.current !== targetOffset) return;
-        listRef.current?.scrollToOffset({ offset: targetOffset, animated: false });
+        if (Platform.OS === 'web') {
+          webScrollRef.current?.scrollTo({ y: targetOffset, animated: false });
+        } else {
+          listRef.current?.scrollToOffset({ offset: targetOffset, animated: false });
+        }
         restoreTimeoutRef.current = setTimeout(() => {
           if (pendingRestoreOffsetRef.current === targetOffset) {
             pendingRestoreOffsetRef.current = null;
@@ -273,7 +278,9 @@ const HomeScreen = (): React.ReactElement => {
 
   const handleToDetail = useCallback((item: RouteIssue) => {
     isNavigatingAwayRef.current = true;
-    const scroller = listRef.current?.getScrollableNode() as { scrollTop?: number } | null;
+    const scroller = (Platform.OS === 'web'
+      ? webScrollRef.current?.getScrollableNode()
+      : listRef.current?.getScrollableNode()) as { scrollTop?: number } | null;
     if (Platform.OS === 'web' && typeof scroller?.scrollTop === 'number') {
       updateRouteCache({ scrollOffset: scroller.scrollTop });
     }
@@ -309,7 +316,9 @@ const HomeScreen = (): React.ReactElement => {
         }
 
         isNavigatingAwayRef.current = true;
-        const scroller = listRef.current?.getScrollableNode() as { scrollTop?: number } | null;
+        const scroller = (Platform.OS === 'web'
+          ? webScrollRef.current?.getScrollableNode()
+          : listRef.current?.getScrollableNode()) as { scrollTop?: number } | null;
         if (Platform.OS === 'web' && typeof scroller?.scrollTop === 'number') {
           updateRouteCache({ scrollOffset: scroller.scrollTop });
         }
@@ -327,7 +336,8 @@ const HomeScreen = (): React.ReactElement => {
 
   const handleScroll = useCallback((event: any) => {
     if (isNavigatingAwayRef.current) return;
-    const offset = event.nativeEvent.contentOffset.y;
+    const { contentOffset, layoutMeasurement, contentSize } = event.nativeEvent;
+    const offset = contentOffset.y;
     const pendingOffset = pendingRestoreOffsetRef.current;
     if (pendingOffset !== null && Math.abs(offset - pendingOffset) > 1) {
       return;
@@ -335,7 +345,20 @@ const HomeScreen = (): React.ReactElement => {
 
     if (pendingOffset !== null) setIsRestoringScroll(false);
     updateRouteCache({ scrollOffset: offset });
-  }, []);
+
+    if (
+      Platform.OS === 'web' &&
+      hasMore &&
+      !isLoading &&
+      !loadError &&
+      issues.length > 0 &&
+      layoutMeasurement &&
+      contentSize &&
+      offset + layoutMeasurement.height >= contentSize.height - Math.max(240, layoutMeasurement.height * 0.5)
+    ) {
+      void loadIssues(searchQuery, selectedType);
+    }
+  }, [hasMore, isLoading, issues.length, loadError, loadIssues, searchQuery, selectedType]);
 
   const handleScrollBeginDrag = useCallback(() => {
     pendingRestoreOffsetRef.current = null;
@@ -431,6 +454,53 @@ const HomeScreen = (): React.ReactElement => {
       </Surface>
 
       <View style={[styles.contentContainer, isRestoringScroll && styles.hiddenUntilRestored]}>
+        {Platform.OS === 'web' ? (
+          // Use a native ScrollView + CSS Grid on Web to avoid FlashList v2 recycling
+          // and layout-transform flickering seen on Android tablet Chrome.
+          <ScrollView
+            ref={webScrollRef}
+            contentContainerStyle={styles.listContent}
+            showsVerticalScrollIndicator
+            onScroll={handleScroll}
+            onScrollBeginDrag={handleScrollBeginDrag}
+            scrollEventThrottle={16}
+          >
+            <View style={[styles.headerContent, { maxWidth: contentMaxWidth }]}>
+              <PageHeading eyebrow={i18n.t('home_eyebrow')} title={i18n.t('title_explore')} subtitle={i18n.t('home_browse_intro')} />
+            </View>
+            {issues.length === 0 ? (
+              renderEmpty()
+            ) : (
+              <View
+                style={[
+                  styles.webGrid,
+                  {
+                    maxWidth: contentMaxWidth,
+                    ...({
+                      display: 'grid',
+                      gridTemplateColumns: `repeat(${numColumns}, minmax(0, 1fr))`,
+                    } as any),
+                  },
+                ]}
+              >
+                {issues.map((item, index) => (
+                  <View key={item.id.toString()} style={styles.webGridItem}>
+                    <RouteCard
+                      item={item}
+                      index={index}
+                      shouldAnimate={false}
+                      onDetailPress={handleToDetail}
+                      onGpxPress={downloadGpxFile}
+                      onKmlPress={downloadKmlFile}
+                      onMapPress={handleMapPress}
+                    />
+                  </View>
+                ))}
+              </View>
+            )}
+            {renderFooter()}
+          </ScrollView>
+        ) : (
           <FlashList<RouteIssue>
             key={`routes-list-${numColumns}`}
             ref={listRef}
@@ -448,11 +518,12 @@ const HomeScreen = (): React.ReactElement => {
             onEndReachedThreshold={0.5}
             contentContainerStyle={styles.listContent}
             ListFooterComponent={renderFooter}
-            showsVerticalScrollIndicator={Platform.OS === 'web'} // Better scroll experience on web
+            showsVerticalScrollIndicator={false}
             onScroll={handleScroll}
             onScrollBeginDrag={handleScrollBeginDrag}
             scrollEventThrottle={16}
           />
+        )}
       </View>
 
       <Snackbar visible={snackbar.isVisible} onDismiss={hideSnackbar} action={{ label: i18n.t('confirm'), onPress: hideSnackbar }}>
@@ -516,6 +587,7 @@ const styles = StyleSheet.create({
   },
   contentContainer: {
     flex: 1,
+    minHeight: 0,
     width: '100%',
     alignSelf: 'center',
   },
@@ -539,6 +611,15 @@ const styles = StyleSheet.create({
   listContent: {
     padding: 8,
     paddingBottom: 40,
+  },
+  webGrid: {
+    width: '100%',
+    alignSelf: 'center',
+    alignItems: 'stretch',
+  },
+  webGridItem: {
+    minWidth: 0,
+    display: 'flex',
   },
 });
 

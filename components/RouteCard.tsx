@@ -1,5 +1,5 @@
 import React, { memo, useState } from 'react';
-import { View, StyleSheet, Pressable } from 'react-native';
+import { Platform, View, StyleSheet, Pressable } from 'react-native';
 import { Surface, Text, Avatar, IconButton, Button, Menu, useTheme } from 'react-native-paper';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import { Image } from 'expo-image';
@@ -36,8 +36,13 @@ const RouteCard = memo(({ item, index, shouldAnimate = true, onDetailPress, onGp
   // Cap animation delay to avoid long waits for items further down the list
   const animationDelay = (index % 12) * 50;
 
+  const CardWrapper = Platform.OS === 'web' ? View : Animated.View;
+  const wrapperProps = Platform.OS === 'web'
+    ? { style: { flex: 1, padding: 8 } }
+    : { entering: shouldAnimate ? FadeInDown.delay(animationDelay).springify() : undefined, style: { flex: 1, padding: 8 } };
+
   return (
-    <Animated.View entering={shouldAnimate ? FadeInDown.delay(animationDelay).springify() : undefined} style={{ flex: 1, padding: 8 }}>
+    <CardWrapper {...wrapperProps}>
       <Pressable onPress={() => onDetailPress(item)} style={{ flex: 1 }} accessibilityRole="button" accessibilityLabel={`${item.title}, ${i18n.t('view_details')}`}>
         <Surface style={[styles.cardSurface, { backgroundColor: theme.colors.surface, borderColor: theme.colors.outlineVariant }]} elevation={0}>
           {/* Image Section */}
@@ -133,7 +138,7 @@ const RouteCard = memo(({ item, index, shouldAnimate = true, onDetailPress, onGp
           </View>
         </Surface>
       </Pressable>
-    </Animated.View>
+    </CardWrapper>
   );
 });
 
