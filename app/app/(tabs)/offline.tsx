@@ -11,25 +11,28 @@ export default function OfflineMapsScreen() {
   const router = useRouter();
   const [maps, setMaps] = useState<OfflineMap[]>([]);
   const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [deleteVisible, setDeleteVisible] = useState(false);
   const [mapToDelete, setMapToDelete] = useState<number | null>(null);
 
-  const loadMaps = async () => {
-    setLoading(true);
+  const loadMaps = useCallback(async (isPullToRefresh = false) => {
+    if (isPullToRefresh) setRefreshing(true);
+    else setLoading(true);
     try {
       const data = await getOfflineMaps();
       setMaps(data);
     } catch (e) {
       console.error(e);
     } finally {
-      setLoading(false);
+      if (isPullToRefresh) setRefreshing(false);
+      else setLoading(false);
     }
-  };
+  }, []);
 
   useFocusEffect(
     useCallback(() => {
-      loadMaps();
-    }, [])
+      void loadMaps(false);
+    }, [loadMaps])
   );
 
   const handleDeleteRequest = (id: number) => {
@@ -42,7 +45,7 @@ export default function OfflineMapsScreen() {
       await deleteOfflineMap(mapToDelete);
       setMapToDelete(null);
       setDeleteVisible(false);
-      loadMaps();
+      void loadMaps(false);
     }
   };
 
@@ -101,7 +104,8 @@ export default function OfflineMapsScreen() {
             keyExtractor={(item) => item.id.toString()}
             renderItem={renderItem}
             ItemSeparatorComponent={Divider}
-            refreshControl={<RefreshControl refreshing={loading} onRefresh={loadMaps} />}
+            contentInsetAdjustmentBehavior="never"
+            refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { void loadMaps(true); }} />}
           />
       )}
 

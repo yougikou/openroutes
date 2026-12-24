@@ -45,7 +45,7 @@ const HomeScreen = (): React.ReactElement => {
   const pathname = usePathname();
   const theme = useTheme();
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
 
   // Responsive Layout Calculation
   const isDesktop = width >= layout.desktop;
@@ -462,11 +462,10 @@ const HomeScreen = (): React.ReactElement => {
           visible={isUsageNoticeVisible}
           onDismiss={() => undefined}
           dismissable={false}
-          style={{ maxHeight: '85%' }}
         >
           <Dialog.Title>{i18n.t('usage_notice_title')}</Dialog.Title>
-          <Dialog.ScrollArea>
-            <ScrollView contentContainerStyle={{ gap: 12, paddingHorizontal: 0, paddingVertical: 8 }}>
+          <Dialog.ScrollArea style={{ maxHeight: Math.max(200, Math.round(height * 0.56)), paddingHorizontal: 0 }}>
+            <ScrollView contentContainerStyle={{ gap: 12, paddingHorizontal: 24, paddingVertical: 12 }}>
               <Text variant="bodyMedium">{i18n.t('usage_notice_intro')}</Text>
               <Text variant="bodyMedium">{i18n.t('usage_notice_providers')}</Text>
               <Text variant="bodyMedium">{i18n.t('usage_notice_analytics')}</Text>

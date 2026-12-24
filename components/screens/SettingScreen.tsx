@@ -40,7 +40,7 @@ const compareVersions = (left: string, right: string): number | null => {
 const SettingScreen = (): React.ReactElement => {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const isDesktop = width >= layout.desktop;
   const contentMaxWidth = isDesktop ? layout.reading : '100%';
   const router = useRouter();
@@ -377,10 +377,10 @@ const SettingScreen = (): React.ReactElement => {
       </ScrollView>
 
       <Portal>
-        <Dialog visible={isDisclaimerVisible} onDismiss={() => setIsDisclaimerVisible(false)} style={{ maxHeight: '80%' }}>
+        <Dialog visible={isDisclaimerVisible} onDismiss={() => setIsDisclaimerVisible(false)}>
           <Dialog.Title>{i18n.t('disclaimer_title')}</Dialog.Title>
-          <Dialog.ScrollArea>
-            <ScrollView contentContainerStyle={{ paddingHorizontal: 0 }}>
+          <Dialog.ScrollArea style={{ maxHeight: Math.max(200, Math.round(height * 0.56)), paddingHorizontal: 0 }}>
+            <ScrollView contentContainerStyle={{ paddingHorizontal: 24, paddingVertical: 12 }}>
               <Paragraph>
                 {i18n.t('disclaimer_full_text')}
               </Paragraph>
