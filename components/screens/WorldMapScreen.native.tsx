@@ -284,7 +284,7 @@ const WorldMapScreen: React.FC = () => {
       <Surface style={[styles.routeCountBadge, { top: insets.top + 12, backgroundColor: theme.colors.surface }]} elevation={2}>
         <Text variant="labelLarge" style={{ color: theme.colors.onSurface }}>{filteredRoutes.length} {i18n.t(filteredRoutes.length === 1 ? 'map_route' : 'map_routes')}</Text>
       </Surface>
-      <FAB icon="record-circle-outline" style={[styles.recordFab, { backgroundColor: theme.colors.surface }]} onPress={() => router.push('/app/record')} accessibilityLabel={i18n.t('record_title')} size="small" />
+      <FAB icon="record-circle-outline" color={theme.dark ? '#EF4444' : '#DC2626'} style={[styles.recordFab, { backgroundColor: theme.colors.surface }]} onPress={() => router.push('/app/record')} accessibilityLabel={i18n.t('record_title')} size="small" />
       <FAB icon="crosshairs-gps" style={[styles.locateFab, { backgroundColor: theme.colors.surface }]} onPress={handleLocateMe} accessibilityLabel={i18n.t('map_locate_me')} size="small" />
       <FAB icon="refresh" style={[styles.reloadFab, { backgroundColor: theme.colors.surface }]} onPress={() => void loadRoutesIndex()} loading={loading} accessibilityLabel={i18n.t('retry')} size="small" />
       {loading && !geoData && <View style={styles.loading}><ActivityIndicator size="large" /></View>}

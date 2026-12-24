@@ -191,6 +191,7 @@ const HomeScreen = (): React.ReactElement => {
       if (requestId !== requestIdRef.current) return;
       console.error('Error fetching issues:', error);
       setLoadError(true);
+      setHasMore(false);
     } finally {
       if (requestId === requestIdRef.current) {
         isLoadingRef.current = false;
@@ -409,7 +410,7 @@ const HomeScreen = (): React.ReactElement => {
 
             {/* Action Buttons */}
             <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-              <IconButton icon="record-circle-outline" accessibilityLabel={i18n.t('record_title')} onPress={() => router.push('/app/record')} />
+              <IconButton icon="record-circle-outline" iconColor={theme.dark ? '#EF4444' : '#DC2626'} accessibilityLabel={i18n.t('record_title')} onPress={() => router.push('/app/record')} />
               <IconButton icon="refresh" accessibilityLabel={i18n.t('retry')} onPress={() => resetAndLoad(searchQuery)} />
               <Appbar.Action icon="github" color={githubToken ? theme.colors.primary : theme.colors.outline} accessibilityLabel={i18n.t('setting_account')} onPress={() => router.push('/app/setting')} />
             </View>
@@ -431,6 +432,7 @@ const HomeScreen = (): React.ReactElement => {
 
       <View style={[styles.contentContainer, isRestoringScroll && styles.hiddenUntilRestored]}>
           <FlashList<RouteIssue>
+            key={`routes-list-${numColumns}`}
             ref={listRef}
             keyExtractor={(item) => item.id.toString()}
             renderItem={renderItem}
@@ -442,7 +444,7 @@ const HomeScreen = (): React.ReactElement => {
             )}
             ListEmptyComponent={renderEmpty}
             numColumns={numColumns}
-            onEndReached={() => { if (hasMore && !isLoading) void loadIssues(searchQuery, selectedType); }}
+            onEndReached={() => { if (hasMore && !isLoading && !loadError && issues.length > 0) void loadIssues(searchQuery, selectedType); }}
             onEndReachedThreshold={0.5}
             contentContainerStyle={styles.listContent}
             ListFooterComponent={renderFooter}

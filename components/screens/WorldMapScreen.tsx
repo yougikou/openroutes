@@ -500,6 +500,7 @@ const WorldMapScreen: React.FC = () => {
 
        <FAB
          icon="record-circle-outline"
+         color={theme.dark ? '#EF4444' : '#DC2626'}
          style={[styles.recordFab, { backgroundColor: theme.colors.surface }]}
          onPress={() => router.push('/app/record')}
          accessibilityLabel={i18n.t('record_title')}
