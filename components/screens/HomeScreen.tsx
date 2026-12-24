@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { StyleSheet, View, Platform, useWindowDimensions, ScrollView } from 'react-native';
 import { FlashList, type FlashListRef, type ListRenderItem } from '@shopify/flash-list';
-import { Appbar, Searchbar, Snackbar, ActivityIndicator, useTheme, Surface, IconButton, Text, Button, Chip, Portal, Dialog } from 'react-native-paper';
+import { Appbar, Searchbar, Snackbar, ActivityIndicator, useTheme, IconButton, Text, Button, Chip, Portal, Dialog } from 'react-native-paper';
 import type { FeatureCollection } from 'geojson';
 import i18n from '../i18n/i18n';
 import { fetchIssues, type RouteIssue, type RouteFilters } from '../apis/GitHubAPI';
@@ -416,7 +416,7 @@ const HomeScreen = (): React.ReactElement => {
       )}
       <Redirector />
       {/* Header with Search */}
-      <Surface style={[styles.headerContainer, { backgroundColor: theme.colors.surface, paddingTop: insets.top + 12 }]} elevation={2}>
+      <View style={[styles.headerContainer, Platform.OS === 'web' && styles.headerContainerWeb, { backgroundColor: theme.colors.surface, borderBottomColor: theme.colors.outlineVariant, paddingTop: insets.top + 12 }]}>
         <View style={[styles.headerContent, { maxWidth: contentMaxWidth }]}>
           <View style={styles.appBarRow}>
             <Searchbar
@@ -451,7 +451,7 @@ const HomeScreen = (): React.ReactElement => {
             ))}
           </ScrollView>
         </View>
-      </Surface>
+      </View>
 
       <View style={[styles.contentContainer, isRestoringScroll && styles.hiddenUntilRestored]}>
         {Platform.OS === 'web' ? (
@@ -574,6 +574,12 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.1,
     shadowRadius: 4,
+  },
+  headerContainerWeb: {
+    elevation: 0,
+    shadowOpacity: 0,
+    shadowRadius: 0,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   headerContent: {
     width: '100%',

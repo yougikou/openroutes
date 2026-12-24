@@ -1,5 +1,5 @@
 import React, { memo, useState } from 'react';
-import { Platform, View, StyleSheet, Pressable } from 'react-native';
+import { Image as RNImage, Platform, View, StyleSheet, Pressable } from 'react-native';
 import { Surface, Text, Avatar, IconButton, Button, Menu, useTheme } from 'react-native-paper';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import { Image } from 'expo-image';
@@ -40,26 +40,34 @@ const RouteCard = memo(({ item, index, shouldAnimate = true, onDetailPress, onGp
   const wrapperProps = Platform.OS === 'web'
     ? { style: { flex: 1, padding: 8 } }
     : { entering: shouldAnimate ? FadeInDown.delay(animationDelay).springify() : undefined, style: { flex: 1, padding: 8 } };
+  const CardContainer = Platform.OS === 'web' ? View : Surface;
+  const containerProps = Platform.OS === 'web'
+    ? { style: [styles.cardSurfaceWeb, { backgroundColor: theme.colors.surface, borderColor: theme.colors.outlineVariant }] }
+    : { style: [styles.cardSurface, { backgroundColor: theme.colors.surface, borderColor: theme.colors.outlineVariant }], elevation: 0 as const };
 
   return (
     <CardWrapper {...wrapperProps}>
       <Pressable onPress={() => onDetailPress(item)} style={{ flex: 1 }} accessibilityRole="button" accessibilityLabel={`${item.title}, ${i18n.t('view_details')}`}>
-        <Surface style={[styles.cardSurface, { backgroundColor: theme.colors.surface, borderColor: theme.colors.outlineVariant }]} elevation={0}>
+        <CardContainer {...containerProps}>
           {/* Image Section */}
           <View style={styles.imageContainer}>
             {coverUri ? (
-              <Image source={{ uri: coverUri }} style={styles.cardImage} contentFit="cover" />
+              Platform.OS === 'web' ? (
+                <RNImage source={{ uri: coverUri }} style={styles.cardImageWeb} resizeMode="cover" />
+              ) : (
+                <Image source={{ uri: coverUri }} style={styles.cardImage} contentFit="cover" />
+              )
             ) : (
-              <View style={[styles.placeholderImage, { backgroundColor: theme.colors.surfaceVariant }]}>
+              <View style={[styles.placeholderImage, Platform.OS === 'web' && styles.cardImageWeb, { backgroundColor: theme.colors.surfaceVariant }]}>
                 <MaterialCommunityIcons name="terrain" size={52} color={theme.colors.outlineVariant} />
               </View>
             )}
-            <View style={[styles.typeBadge, { backgroundColor: theme.colors.surface + 'E8' }]}>
+            <View style={[styles.typeBadge, { backgroundColor: theme.colors.surface }]}>
               <MaterialCommunityIcons name={typeIcon} size={16} color={theme.colors.primary} />
               <Text variant="labelMedium" style={{ color: theme.colors.onSurface, fontWeight: '600' }}>{typeLabel ? i18n.t(typeLabel.name) : i18n.t('route_label')}</Text>
             </View>
             {difficultyLabel && (
-              <View style={[styles.customBadge, { backgroundColor: theme.colors.surface }]}>
+              <View style={[styles.customBadge, Platform.OS === 'web' && styles.customBadgeWeb, { backgroundColor: theme.colors.surface, borderColor: theme.colors.outlineVariant }]}>
                 <Text style={{ color: difficultyColor, fontWeight: 'bold', fontSize: 10, lineHeight: 12 }}>
                   {i18n.t(difficultyLabel.name).toUpperCase()}
                 </Text>
@@ -136,7 +144,7 @@ const RouteCard = memo(({ item, index, shouldAnimate = true, onDetailPress, onGp
               </Menu>
             </View>
           </View>
-        </Surface>
+        </CardContainer>
       </Pressable>
     </CardWrapper>
   );
@@ -150,6 +158,14 @@ const styles = StyleSheet.create({
     height: '100%', // For grid alignment
     flexDirection: 'column',
   },
+  // Avoid combining borderRadius + overflow: hidden on Web card roots, which can
+  // trigger black-frame GPU compositor clipping glitches on Android tablet Chrome.
+  cardSurfaceWeb: {
+    borderRadius: 20,
+    borderWidth: StyleSheet.hairlineWidth,
+    height: '100%',
+    flexDirection: 'column',
+  },
   imageContainer: {
     position: 'relative',
     height: 188,
@@ -159,6 +175,14 @@ const styles = StyleSheet.create({
     height: '100%',
     borderTopLeftRadius: 16,
     borderTopRightRadius: 16,
+    borderBottomLeftRadius: 0,
+    borderBottomRightRadius: 0,
+  },
+  cardImageWeb: {
+    width: '100%',
+    height: '100%',
+    borderTopLeftRadius: 19,
+    borderTopRightRadius: 19,
     borderBottomLeftRadius: 0,
     borderBottomRightRadius: 0,
   },
@@ -182,6 +206,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     elevation: 2, // Shadow for contrast against image
+  },
+  customBadgeWeb: {
+    elevation: 0,
+    borderWidth: StyleSheet.hairlineWidth,
   },
   typeBadge: { position: 'absolute', left: 12, top: 12, minHeight: 32, borderRadius: 999, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 6 },
   customTag: {

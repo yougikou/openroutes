@@ -28,7 +28,17 @@ export default function ActiveHikeBanner({ bottomOffset = 16 }: { bottomOffset?:
       try {
         const next = await loadHikeRecorderState();
         if (active) {
-          setState(next);
+          setState((prev) => {
+            if (
+              prev &&
+              prev.status === next.status &&
+              prev.status === 'idle' &&
+              prev.points.length === next.points.length
+            ) {
+              return prev;
+            }
+            return next;
+          });
           if (next.status === 'recording') setNowMs(Date.now());
         }
       } catch {
