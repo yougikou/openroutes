@@ -57,24 +57,24 @@ export default function TabLayout() {
         tabBarInactiveBackgroundColor: 'transparent',
         tabBarInactiveTintColor: theme.colors.onSurfaceVariant,
         tabBarLabelPosition: isWide ? 'beside-icon' : 'below-icon',
-        tabBarLabelStyle: { fontSize: 12, fontWeight: '600' },
+        tabBarLabelStyle: { fontSize: 12, fontWeight: '600', lineHeight: 16 },
         tabBarItemStyle: {
           borderRadius: 12,
           overflow: 'hidden',
-          marginHorizontal: isWide ? 4 : 3,
-          marginVertical: isWide ? 3 : 2,
+          marginHorizontal: isWide ? 4 : 2,
+          marginVertical: isWide ? 3 : 0,
         },
         tabBarStyle: {
           width: railWidth,
           // React Navigation enforces a wide minimum for horizontal sidebar labels.
           // Override it so the collapsed icon rail can actually shrink.
           minWidth: railWidth,
-          height: isWide ? '100%' : 58 + bottomInset,
+          height: isWide ? '100%' : 66 + bottomInset,
           paddingStart: isWide ? (isRailCollapsed ? 0 : 8) : 4,
           paddingEnd: isWide ? (isRailCollapsed ? 0 : 8) : 4,
           paddingBottom: isWide ? 16 : bottomInset,
           // Keep the toggle in its own header area above the first navigation item.
-          paddingTop: isWide ? 64 : 6,
+          paddingTop: isWide ? 64 : 8,
           backgroundColor: theme.colors.surface,
           borderTopColor: isWide ? 'transparent' : theme.colors.outlineVariant,
           borderTopWidth: isWide ? 0 : 1,
@@ -131,7 +131,7 @@ export default function TabLayout() {
         }}
       />
     </Tabs>
-    <ActiveHikeBanner bottomOffset={isWide ? 16 : 66 + bottomInset} />
+    <ActiveHikeBanner bottomOffset={isWide ? 16 : 74 + bottomInset} />
     {isWide ? (
       <Surface
         elevation={2}
