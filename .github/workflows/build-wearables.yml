@@ -1,0 +1,98 @@
+name: Build Wearable Apps (Wear OS & watchOS)
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: 'Target wearable platform to build'
+        required: true
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - wearos
+          - watchos
+
+permissions:
+  contents: read
+
+jobs:
+  wearos-apk:
+    if: inputs.platform == 'all' || inputs.platform == 'wearos'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Build Wear OS debug APK
+        working-directory: wear/wearos
+        run: gradle --no-daemon :app:assembleDebug --stacktrace
+
+      - name: Upload Wear OS APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: openroutes-wearos-debug
+          path: wear/wearos/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  watchos-build:
+    if: inputs.platform == 'all' || inputs.platform == 'watchos'
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate watchOS Xcode project
+        working-directory: wear/watchos
+        run: xcodegen generate
+
+      - name: Build watchOS simulator app (unsigned)
+        working-directory: wear/watchos
+        run: |
+          xcodebuild \
+            -project OpenRoutesWatch.xcodeproj \
+            -scheme OpenRoutesWatch \
+            -sdk watchsimulator \
+            -configuration Debug \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Package watchOS simulator build
+        working-directory: wear/watchos
+        run: |
+          APP_PATH=$(find ~/Library/Developer/Xcode/DerivedData -name "OpenRoutesWatch.app" -path "*Debug-watchsimulator*" | head -n 1)
+          if [ -z "$APP_PATH" ]; then
+            echo "::error::OpenRoutesWatch.app was not produced"
+            exit 1
+          fi
+          mkdir -p out
+          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" out/OpenRoutesWatch-simulator.app.zip
+
+      - name: Upload watchOS simulator artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: openroutes-watchos-simulator
+          path: wear/watchos/out/OpenRoutesWatch-simulator.app.zip
+          if-no-files-found: error
+          retention-days: 14

@@ -19,6 +19,13 @@ import { extractRecordDate, extractGpxMetadataDate, calculateDistance, calculate
 import Redirector from "../Redirector";
 import { DOMParser } from '@xmldom/xmldom';
 import { downloadFile } from '../../utils/FileHelper';
+import {
+  COVER_COMPRESSION_STEPS,
+  DEFAULT_COVER_TARGET_BYTES,
+  computeResizeTarget,
+  estimateBase64ByteSize,
+  formatImageSize,
+} from '../../utils/imageCompression';
 import PageHeading from '../PageHeading';
 import { layout } from '../designTokens';
 import RoutePreview from '../RoutePreview';
@@ -40,6 +47,7 @@ type RouteData = {
   imgUri: string | null;
   imgBase64?: string | null;
   imgMimeType?: string | null;
+  imgSizeBytes?: number | null;
   geojson: string | null;
   start_point?: number[] | null;
   end_point?: number[] | null;
@@ -61,6 +69,7 @@ const initialRouteData: RouteData = {
   imgUri: null,
   imgBase64: null,
   imgMimeType: null,
+  imgSizeBytes: null,
   geojson: null,
   start_point: null,
   end_point: null,
@@ -79,6 +88,7 @@ export default function ShareScreen() {
   const [routeData, setRouteData] = React.useState<RouteData>(initialRouteData);
   const [githubToken, setGithubToken] = useState<string | null>(null);
   const [isImporting, setIsImporting] = useState(false);
+  const [isCompressingImage, setIsCompressingImage] = useState(false);
   const isImportingRef = useRef(false);
   const importSeqRef = useRef(0);
 
@@ -304,6 +314,7 @@ export default function ShareScreen() {
   };
 
   const pickImage = async () => {
+    if (isCompressingImage) return;
     const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
 
     if (status !== 'granted') {
@@ -311,35 +322,63 @@ export default function ShareScreen() {
         'Permission Denied',
         'Sorry, we need camera roll permission to upload images.',
       );
-    } else {
-      try {
-        const result = await ImagePicker.launchImageLibraryAsync({
-          base64: false,
-        });
-        if (!result.canceled && result.assets && result.assets.length > 0) {
-          const asset = result.assets[0];
-          const maxDimension = 1600;
-          const resize: ImageManipulator.Action[] = Math.max(asset.width, asset.height) > maxDimension
-            ? [{ resize: asset.width >= asset.height ? { width: maxDimension } : { height: maxDimension } }]
-            : [];
-          const processedImage = await ImageManipulator.manipulateAsync(
-            asset.uri,
-            resize,
-            {
-              compress: 0.82,
-              format: ImageManipulator.SaveFormat.JPEG,
-              base64: true,
-            },
-          );
-          if (!processedImage.base64) throw new Error('Could not prepare the selected image for upload.');
-          updateRouteData('imgUri', processedImage.uri);
-          updateRouteData('imgBase64', processedImage.base64);
-          updateRouteData('imgMimeType', 'image/jpeg');
+      return;
+    }
+
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        base64: false,
+        quality: 1,
+      });
+      if (result.canceled || !result.assets || result.assets.length === 0) return;
+
+      setIsCompressingImage(true);
+      const asset = result.assets[0];
+      let sourceWidth: number | null | undefined = asset.width;
+      let sourceHeight: number | null | undefined = asset.height;
+      let bestImage: { uri: string; base64: string; bytes: number } | null = null;
+
+      for (const step of COVER_COMPRESSION_STEPS) {
+        const resizeTarget = computeResizeTarget(sourceWidth, sourceHeight, step.maxDimension);
+        const actions: ImageManipulator.Action[] = resizeTarget ? [{ resize: resizeTarget }] : [];
+        const candidate = await ImageManipulator.manipulateAsync(
+          asset.uri,
+          actions,
+          {
+            compress: step.quality,
+            format: ImageManipulator.SaveFormat.JPEG,
+            base64: true,
+          },
+        );
+        if (!candidate.base64) continue;
+        const candidateBytes = estimateBase64ByteSize(candidate.base64);
+        if (!bestImage || candidateBytes < bestImage.bytes) {
+          bestImage = { uri: candidate.uri, base64: candidate.base64, bytes: candidateBytes };
         }
-      } catch (error) {
-        console.warn('Failed to process selected image:', error);
-        onToggleSnackBar(i18n.t('share_upload_failed'));
+        // On pickers that omit original dimensions, seed them from the first decoded output
+        // and only stop early once we know the image dimensions were actually bounded.
+        const hadKnownBounds = typeof sourceWidth === 'number' && sourceWidth > 0 && typeof sourceHeight === 'number' && sourceHeight > 0;
+        if (!hadKnownBounds) {
+          sourceWidth = candidate.width;
+          sourceHeight = candidate.height;
+          if (Math.max(sourceWidth, sourceHeight) > step.maxDimension) {
+            continue;
+          }
+        }
+        if (candidateBytes <= DEFAULT_COVER_TARGET_BYTES) break;
       }
+
+      if (!bestImage) throw new Error('Could not prepare the selected image for upload.');
+      updateRouteData('imgUri', bestImage.uri);
+      updateRouteData('imgBase64', bestImage.base64);
+      updateRouteData('imgMimeType', 'image/jpeg');
+      updateRouteData('imgSizeBytes', bestImage.bytes);
+    } catch (error) {
+      console.warn('Failed to process selected image:', error);
+      onToggleSnackBar(i18n.t('share_upload_failed'));
+    } finally {
+      setIsCompressingImage(false);
     }
   };
 
@@ -576,10 +615,21 @@ export default function ShareScreen() {
                 </View>
               </Pressable>
 
-              <Pressable onPress={pickImage} style={styles.uploadButton}>
+              <Pressable onPress={pickImage} disabled={isCompressingImage} style={styles.uploadButton}>
                 <View style={[styles.uploadPlaceholder, { borderColor: theme.colors.outline, backgroundColor: theme.colors.surfaceVariant }]}>
-                  {routeData.imgUri ? (
-                    <Image source={{ uri: routeData.imgUri }} style={styles.previewImage} contentFit="cover" />
+                  {isCompressingImage ? (
+                    <ActivityIndicator size="small" color={theme.colors.primary} />
+                  ) : routeData.imgUri ? (
+                    <>
+                      <Image source={{ uri: routeData.imgUri }} style={styles.previewImage} contentFit="cover" />
+                      {routeData.imgSizeBytes ? (
+                        <View style={styles.imgSizeBadge}>
+                          <Text variant="labelSmall" style={styles.imgSizeBadgeText}>
+                            JPEG · {formatImageSize(routeData.imgSizeBytes)}
+                          </Text>
+                        </View>
+                      ) : null}
+                    </>
                   ) : (
                     <View style={{ alignItems: 'center' }}>
                       <IconButton icon="image-plus" size={40} iconColor={theme.colors.outline} />
@@ -727,6 +777,18 @@ const styles = StyleSheet.create({
   previewImage: {
     width: '100%',
     height: '100%',
+  },
+  imgSizeBadge: {
+    position: 'absolute',
+    right: 8,
+    bottom: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: 'rgba(0, 0, 0, 0.65)',
+  },
+  imgSizeBadgeText: {
+    color: '#FFFFFF',
   },
   fabContainer: {
     position: 'absolute',

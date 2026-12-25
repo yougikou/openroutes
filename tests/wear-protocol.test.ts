@@ -5,7 +5,7 @@ import { DOMParser } from '@xmldom/xmldom';
 // @ts-expect-error Node loads TypeScript source directly and requires the extension.
 import { buildStandardGpx } from '../utils/gpxExport.ts';
 // @ts-expect-error Node loads TypeScript source directly and requires the extension.
-import { buildWearRoutePayload, computeOffRouteStatus, DEFAULT_MAX_WEAR_PAYLOAD_BYTES } from '../shared/wearProtocol.ts';
+import { buildWearRoutePayload, computeOffRouteStatus, DEFAULT_MAX_WEAR_PAYLOAD_BYTES, selectWatchTileEntries, wearTileFileName } from '../shared/wearProtocol.ts';
 
 const collection = (features: FeatureCollection['features']): FeatureCollection => ({ type: 'FeatureCollection', features });
 const lineRoute = (coordinates: Position[], properties: Record<string, unknown> = {}): FeatureCollection => collection([
@@ -153,4 +153,29 @@ test('computeOffRouteStatus reports distance, route progress, and forward waypoi
   assert.equal(nearStart.nextWaypointIndex, payload.waypoints.findIndex(item => item.name === 'Midpoint'));
   assert.ok(nearStart.distanceToNextWaypointM! > 0);
   assert.ok(nearStart.bearingToNextWaypointDeg! >= 0 && nearStart.bearingToNextWaypointDeg! <= 360);
+});
+
+test('selectWatchTileEntries prioritizes lower zoom, deduplicates, and enforces tile and byte budgets', () => {
+  const manifest = selectWatchTileEntries(42, [
+    { z: 16, x: 1, y: 1, sizeBytes: 100 }, // excluded (> maxZoom 15)
+    { z: 15, x: 10, y: 10, sizeBytes: 600 },
+    { z: 14, x: 5, y: 5, sizeBytes: 400 },
+    { z: 14, x: 5, y: 5, sizeBytes: 400 }, // duplicate
+    { z: 15, x: 10, y: 11, sizeBytes: 500 },
+    { z: 15, x: 11, y: 11, sizeBytes: 200 },
+    { z: 14, x: 6, y: 5, sizeBytes: 0 }, // invalid empty tile
+    { z: 14, x: 999_999, y: 5, sizeBytes: 100 }, // out of range
+  ], { maxTiles: 3, maxBytes: 1100 });
+
+  assert.equal(manifest.version, 1);
+  assert.equal(manifest.routeId, 42);
+  assert.equal(manifest.minZoom, 14);
+  assert.equal(manifest.maxZoom, 15);
+  assert.deepEqual(
+    manifest.tiles.map((tile: { fileName: string }) => tile.fileName),
+    [wearTileFileName(14, 5, 5), wearTileFileName(15, 10, 10)],
+  );
+  assert.equal(manifest.totalBytes, 1000);
+  assert.throws(() => selectWatchTileEntries(0, []), /positive integer/);
+  assert.throws(() => selectWatchTileEntries(1, [], { minZoom: 15, maxZoom: 14 }), /zoom range/);
 });

@@ -51,7 +51,7 @@ jobs:
         run: npm run typecheck
 
       - name: Run unit tests
-        run: node --test tests/geo-data-api.test.ts tests/hike-tracking.test.ts tests/map-bounds.test.ts tests/oauth-params.test.ts tests/offline-tile-coverage.test.ts tests/wear-protocol.test.ts
+        run: node --test tests/geo-data-api.test.ts tests/hike-tracking.test.ts tests/image-compression.test.ts tests/map-bounds.test.ts tests/oauth-params.test.ts tests/offline-tile-coverage.test.ts tests/wear-protocol.test.ts
 
       - name: Build static site
         run: npm run predeploy

@@ -42,6 +42,102 @@ export interface OffRouteStatus {
 
 export const DEFAULT_MAX_WEAR_PAYLOAD_BYTES = 48 * 1024;
 export const DEFAULT_OFF_ROUTE_THRESHOLD_M = 50;
+export const DEFAULT_WATCH_TILE_MIN_ZOOM = 14;
+export const DEFAULT_WATCH_TILE_MAX_ZOOM = 15;
+export const DEFAULT_MAX_WATCH_TILES = 64;
+export const DEFAULT_MAX_WATCH_TILE_BYTES = 4 * 1024 * 1024;
+
+export interface WearTileCoordinate {
+  z: number;
+  x: number;
+  y: number;
+}
+
+export interface WearMapTileEntry extends WearTileCoordinate {
+  fileName: string;
+  sizeBytes: number;
+}
+
+export interface WearTileManifest {
+  version: 1;
+  routeId: number;
+  minZoom: number;
+  maxZoom: number;
+  tiles: WearMapTileEntry[];
+  totalBytes: number;
+}
+
+export const wearTileFileName = (z: number, x: number, y: number): string => `${z}_${x}_${y}.png`;
+
+/**
+ * Select a bounded set of already-cached low-zoom map tiles for Bluetooth watch sync.
+ * Prioritizes lower zoom levels so the watch receives overview coverage before finer tiles.
+ */
+export function selectWatchTileEntries(
+  routeId: number,
+  candidates: ReadonlyArray<WearTileCoordinate & { sizeBytes: number }>,
+  options: {
+    minZoom?: number;
+    maxZoom?: number;
+    maxTiles?: number;
+    maxBytes?: number;
+  } = {},
+): WearTileManifest {
+  if (!Number.isInteger(routeId) || routeId <= 0) {
+    throw new RangeError('routeId must be a positive integer.');
+  }
+  const minZoom = options.minZoom ?? DEFAULT_WATCH_TILE_MIN_ZOOM;
+  const maxZoom = options.maxZoom ?? DEFAULT_WATCH_TILE_MAX_ZOOM;
+  const maxTiles = options.maxTiles ?? DEFAULT_MAX_WATCH_TILES;
+  const maxBytes = options.maxBytes ?? DEFAULT_MAX_WATCH_TILE_BYTES;
+
+  if (!Number.isInteger(minZoom) || !Number.isInteger(maxZoom) || minZoom < 0 || maxZoom < minZoom || maxZoom > 22) {
+    throw new RangeError('Invalid watch tile zoom range.');
+  }
+  if (!Number.isInteger(maxTiles) || maxTiles < 0 || !Number.isInteger(maxBytes) || maxBytes < 0) {
+    throw new RangeError('Watch tile budgets must be non-negative integers.');
+  }
+
+  const seen = new Set<string>();
+  const filtered = candidates
+    .filter((tile) => {
+      if (!Number.isInteger(tile.z) || !Number.isInteger(tile.x) || !Number.isInteger(tile.y)) return false;
+      if (tile.z < minZoom || tile.z > maxZoom) return false;
+      if (!Number.isFinite(tile.sizeBytes) || tile.sizeBytes <= 0) return false;
+      const maxCoord = 2 ** tile.z - 1;
+      if (tile.x < 0 || tile.y < 0 || tile.x > maxCoord || tile.y > maxCoord) return false;
+      const key = `${tile.z}/${tile.x}/${tile.y}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .sort((left, right) => left.z - right.z || left.x - right.x || left.y - right.y);
+
+  const tiles: WearMapTileEntry[] = [];
+  let totalBytes = 0;
+  for (const tile of filtered) {
+    if (tiles.length >= maxTiles) break;
+    const sizeBytes = Math.round(tile.sizeBytes);
+    if (totalBytes + sizeBytes > maxBytes) continue;
+    tiles.push({
+      z: tile.z,
+      x: tile.x,
+      y: tile.y,
+      fileName: wearTileFileName(tile.z, tile.x, tile.y),
+      sizeBytes,
+    });
+    totalBytes += sizeBytes;
+  }
+
+  return {
+    version: 1,
+    routeId,
+    minZoom,
+    maxZoom,
+    tiles,
+    totalBytes,
+  };
+}
 
 type TrackPoint = [number, number] | [number, number, number];
 

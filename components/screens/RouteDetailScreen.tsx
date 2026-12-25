@@ -14,6 +14,7 @@ import { convertBlobUrlToRawUrl, isRouteFilePendingArchive } from '../../utils/u
 import { downloadFile } from '../../utils/FileHelper';
 import { createRouteFilename } from '../../utils/routeFilename';
 import { buildStandardGpx } from '../../utils/gpxExport';
+import { sendRouteToWatch } from '../../utils/wearSync';
 import type { FeatureCollection } from 'geojson';
 import tokml from 'geojson-to-kml';
 import RoutePreview from '../RoutePreview';
@@ -33,6 +34,7 @@ export default function RouteDetailScreen() {
   const [isLoading, setIsLoading] = useState(true);
   const [snackbarVisible, setSnackbarVisible] = useState(false);
   const [snackbarMsg, setSnackbarMsg] = useState('');
+  const [isSendingToWatch, setIsSendingToWatch] = useState(false);
   const trackedRouteId = useRef<number | null>(null);
 
   useEffect(() => {
@@ -40,6 +42,38 @@ export default function RouteDetailScreen() {
     trackedRouteId.current = routeItem.number;
     trackRouteOpen(routeItem.number, routeItem.title, 'detail');
   }, [routeItem]);
+
+  const handleSendToWatch = async () => {
+    if (!routeItem || !routeGeoJson || isSendingToWatch) return;
+    setIsSendingToWatch(true);
+    try {
+      const result = await sendRouteToWatch({
+        routeId: routeItem.number,
+        title: routeItem.title,
+        geojson: routeGeoJson,
+      });
+      if (result.status === 'sent') {
+        setSnackbarMsg(
+          result.tileCount > 0
+            ? i18n.t('wear_sent_with_tiles', { count: result.tileCount })
+            : i18n.t('wear_sent_no_tiles'),
+        );
+      } else if (result.status === 'not_paired') {
+        setSnackbarMsg(i18n.t('wear_not_paired'));
+      } else if (result.status === 'unavailable') {
+        setSnackbarMsg(i18n.t('wear_unavailable_build', { count: result.tileCount }));
+      } else {
+        setSnackbarMsg(i18n.t('wear_sync_error'));
+      }
+      setSnackbarVisible(true);
+    } catch (error) {
+      console.warn('Failed to send route to watch:', error);
+      setSnackbarMsg(i18n.t('wear_sync_error'));
+      setSnackbarVisible(true);
+    } finally {
+      setIsSendingToWatch(false);
+    }
+  };
 
   const handleDownloadPress = () => {
      if (!routeItem?.geojson?.uri) return;
@@ -289,6 +323,17 @@ export default function RouteDetailScreen() {
                        <Button style={{ flex: 1 }} mode="outlined" icon="download" onPress={() => void exportRoute('gpx')} disabled={isPendingArchive}>{i18n.t('home_download_gpx')}</Button>
                        <Button style={{ flex: 1 }} mode="outlined" icon="download" onPress={() => void exportRoute('kml')} disabled={isPendingArchive}>{i18n.t('home_download_kml')}</Button>
                      </View>
+                     {Platform.OS !== 'web' && routeGeoJson && (
+                       <Button
+                         mode="contained-tonal"
+                         icon="watch-variant"
+                         loading={isSendingToWatch}
+                         disabled={isPendingArchive || isSendingToWatch}
+                         onPress={() => void handleSendToWatch()}
+                       >
+                         {i18n.t(isSendingToWatch ? 'wear_sending' : 'wear_send_to_watch')}
+                       </Button>
+                     )}
                  </View>
             )}
 
