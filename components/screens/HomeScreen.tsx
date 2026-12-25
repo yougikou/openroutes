@@ -48,10 +48,18 @@ const HomeScreen = (): React.ReactElement => {
   const { width, height } = useWindowDimensions();
 
   // Responsive Layout Calculation
+  const isUltrawide = width >= layout.ultrawide;
+  const isWide = width >= layout.wide && width < layout.ultrawide;
   const isDesktop = width >= layout.desktop;
   const isTablet = width >= layout.tablet && width < layout.desktop;
-  const numColumns = isDesktop ? 3 : isTablet ? 2 : 1;
-  const contentMaxWidth = isDesktop ? layout.content : layout.reading;
+  const numColumns = isUltrawide ? 5 : isWide ? 4 : isDesktop ? 3 : isTablet ? 2 : 1;
+  const contentMaxWidth = isUltrawide
+    ? layout.ultrawideContent
+    : isWide
+      ? layout.wideContent
+      : isDesktop
+        ? layout.content
+        : layout.reading;
 
   const [githubToken, setGithubToken] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState(getRouteCache().searchQuery);
@@ -550,40 +558,49 @@ const HomeScreen = (): React.ReactElement => {
               WebkitOverflowScrolling: 'touch',
             }}
           >
-            <View style={[styles.headerContent, { maxWidth: contentMaxWidth }]}>
-              <PageHeading eyebrow={i18n.t('home_eyebrow')} title={i18n.t('title_explore')} subtitle={i18n.t('home_browse_intro')} />
-            </View>
-            {issues.length === 0 ? (
-              renderEmpty()
-            ) : (
-              <View
-                style={[
-                  styles.webGrid,
-                  {
-                    maxWidth: contentMaxWidth,
-                    ...({
-                      display: 'grid',
-                      gridTemplateColumns: `repeat(${numColumns}, minmax(0, 1fr))`,
-                    } as any),
-                  },
-                ]}
-              >
-                {issues.map((item, index) => (
-                  <View key={item.id.toString()} style={styles.webGridItem}>
-                    <RouteCard
-                      item={item}
-                      index={index}
-                      shouldAnimate={false}
-                      onDetailPress={handleToDetail}
-                      onGpxPress={downloadGpxFile}
-                      onKmlPress={downloadKmlFile}
-                      onMapPress={handleMapPress}
-                    />
-                  </View>
-                ))}
+            {/* Use explicit auto margins because plain div is block layout (alignSelf is ignored). */}
+            <div
+              style={{
+                width: '100%',
+                maxWidth: contentMaxWidth + 16,
+                marginLeft: 'auto',
+                marginRight: 'auto',
+              }}
+            >
+              <View style={styles.webHeadingWrapper}>
+                <PageHeading eyebrow={i18n.t('home_eyebrow')} title={i18n.t('title_explore')} subtitle={i18n.t('home_browse_intro')} />
               </View>
-            )}
-            {renderFooter()}
+              {issues.length === 0 ? (
+                renderEmpty()
+              ) : (
+                <View
+                  style={[
+                    styles.webGrid,
+                    {
+                      ...({
+                        display: 'grid',
+                        gridTemplateColumns: `repeat(${numColumns}, minmax(0, 1fr))`,
+                      } as any),
+                    },
+                  ]}
+                >
+                  {issues.map((item, index) => (
+                    <View key={item.id.toString()} style={styles.webGridItem}>
+                      <RouteCard
+                        item={item}
+                        index={index}
+                        shouldAnimate={false}
+                        onDetailPress={handleToDetail}
+                        onGpxPress={downloadGpxFile}
+                        onKmlPress={downloadKmlFile}
+                        onMapPress={handleMapPress}
+                      />
+                    </View>
+                  ))}
+                </View>
+              )}
+              {renderFooter()}
+            </div>
           </div>
         ) : (
           <FlashList<RouteIssue>
@@ -703,9 +720,12 @@ const styles = StyleSheet.create({
     padding: 8,
     paddingBottom: 40,
   },
+  webHeadingWrapper: {
+    width: '100%',
+    paddingHorizontal: 8,
+  },
   webGrid: {
     width: '100%',
-    alignSelf: 'center',
     alignItems: 'stretch',
   },
   webGridItem: {
