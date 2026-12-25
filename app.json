@@ -85,7 +85,8 @@
           "isAndroidBackgroundLocationEnabled": true,
           "isAndroidForegroundServiceEnabled": true
         }
-      ]
+      ],
+      "./plugins/withWearOsBridge"
     ],
     "scheme": "oproutes",
     "platforms": [

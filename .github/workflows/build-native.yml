@@ -17,6 +17,8 @@ on:
           - all
           - android
           - ios
+          - wearos
+          - watchos
       ios_mode:
         description: 'iOS artifact mode (no paid Apple Developer account needed)'
         required: true
@@ -361,9 +363,137 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  wearos-apk:
+    if: github.event_name == 'push' || inputs.platform == 'all' || inputs.platform == 'wearos'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Build Wear OS APK (same signing key as phone app)
+        id: wearos-build
+        working-directory: wear/wearos
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEYSTORE_ALIAS: ${{ secrets.ANDROID_KEYSTORE_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          VERSION="$(node -p "require('../../package.json').version")"
+          KEYSTORE_PATH="$RUNNER_TEMP/wear-release.keystore"
+          trap 'rm -f "$KEYSTORE_PATH"' EXIT
+
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && \
+             [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && \
+             [ -n "$ANDROID_KEYSTORE_ALIAS" ] && \
+             [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+            chmod 600 "$KEYSTORE_PATH"
+            gradle --no-daemon :app:assembleRelease --stacktrace \
+              "-PwearVersionCode=${BUILD_NUMBER}" \
+              "-PwearVersionName=${VERSION}" \
+              "-Pandroid.injected.signing.store.file=$KEYSTORE_PATH" \
+              "-Pandroid.injected.signing.store.password=$ANDROID_KEYSTORE_PASSWORD" \
+              "-Pandroid.injected.signing.key.alias=$ANDROID_KEYSTORE_ALIAS" \
+              "-Pandroid.injected.signing.key.password=$ANDROID_KEY_PASSWORD"
+            printf 'release_signed=true\n' >> "$GITHUB_OUTPUT"
+          else
+            gradle --no-daemon :app:assembleDebug --stacktrace \
+              "-PwearVersionCode=${BUILD_NUMBER}" \
+              "-PwearVersionName=${VERSION}"
+            printf 'release_signed=false\n' >> "$GITHUB_OUTPUT"
+            echo "::warning::Android release signing secrets are incomplete; built debug Wear OS APK."
+          fi
+
+      - name: Upload signed Wear OS release APK
+        if: steps.wearos-build.outputs.release_signed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: openroutes-wearos-release
+          path: wear/wearos/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload debug Wear OS APK
+        if: steps.wearos-build.outputs.release_signed != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: openroutes-wearos-debug
+          path: wear/wearos/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  watchos-build:
+    if: github.event_name == 'push' || inputs.platform == 'all' || inputs.platform == 'watchos'
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate watchOS Xcode project
+        working-directory: wear/watchos
+        run: |
+          VERSION="$(node -p "require('../../package.json').version")"
+          sed -i '' "s/MARKETING_VERSION: \"[^\"]*\"/MARKETING_VERSION: \"${VERSION}\"/" project.yml
+          xcodegen generate
+
+      - name: Build watchOS simulator app (unsigned)
+        working-directory: wear/watchos
+        run: |
+          xcodebuild \
+            -project OpenRoutesWatch.xcodeproj \
+            -scheme OpenRoutesWatch \
+            -sdk watchsimulator \
+            -configuration Debug \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Package watchOS simulator build
+        working-directory: wear/watchos
+        run: |
+          APP_PATH=$(find ~/Library/Developer/Xcode/DerivedData -name "OpenRoutesWatch.app" -path "*Debug-watchsimulator*" | head -n 1)
+          if [ -z "$APP_PATH" ]; then
+            echo "::error::OpenRoutesWatch.app was not produced"
+            exit 1
+          fi
+          mkdir -p out
+          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" out/OpenRoutesWatch-simulator.app.zip
+
+      - name: Upload watchOS simulator artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: openroutes-watchos-simulator
+          path: wear/watchos/out/OpenRoutesWatch-simulator.app.zip
+          if-no-files-found: error
+          retention-days: 14
+
   publish-release:
-    needs: [android-apk, ios-build]
-    if: always() && (needs.android-apk.result == 'success' || needs.ios-build.result == 'success')
+    needs: [android-apk, ios-build, wearos-apk, watchos-build]
+    if: always() && (needs.android-apk.result == 'success' || needs.ios-build.result == 'success' || needs.wearos-apk.result == 'success' || needs.watchos-build.result == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -397,10 +527,17 @@ jobs:
           mkdir -p "$STAGE_DIR"
           ASSETS=()
 
-          APK="$(find "$RUNNER_TEMP/native-artifacts" -type f -name '*.apk' -print -quit || true)"
+          APK="$(find "$RUNNER_TEMP/native-artifacts" -path "*/openroutes-android-*/*.apk" -type f -print -quit || true)"
           if [ -n "$APK" ]; then
             TARGET="$STAGE_DIR/OpenRoutes-${VERSION}-android.apk"
             cp "$APK" "$TARGET"
+            ASSETS+=("$TARGET")
+          fi
+
+          WEAR_APK="$(find "$RUNNER_TEMP/native-artifacts" -path "*/openroutes-wearos-*/*.apk" -type f -print -quit || true)"
+          if [ -n "$WEAR_APK" ]; then
+            TARGET="$STAGE_DIR/OpenRoutes-${VERSION}-wearos.apk"
+            cp "$WEAR_APK" "$TARGET"
             ASSETS+=("$TARGET")
           fi
 
@@ -418,8 +555,15 @@ jobs:
             ASSETS+=("$TARGET")
           fi
 
+          WATCH_ZIP="$(find "$RUNNER_TEMP/native-artifacts" -type f -name 'OpenRoutesWatch-simulator.app.zip' -print -quit || true)"
+          if [ -n "$WATCH_ZIP" ]; then
+            TARGET="$STAGE_DIR/OpenRoutes-${VERSION}-watchos-simulator.zip"
+            cp "$WATCH_ZIP" "$TARGET"
+            ASSETS+=("$TARGET")
+          fi
+
           if [ "${#ASSETS[@]}" -eq 0 ]; then
-            echo "No APK/IPA/simulator artifacts found to publish." >&2
+            echo "No native or wearable artifacts found to publish." >&2
             exit 1
           fi
 

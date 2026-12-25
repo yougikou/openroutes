@@ -9,11 +9,13 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.yougikou.openroutes.wear"
+        // Must match the Android phone app's applicationId and signing certificate
+        // for Google Play Services Wearable Data Layer sync to succeed.
+        applicationId = "com.yougikou.openroutes"
         minSdk = 30
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.10.0"
+        versionCode = (project.findProperty("wearVersionCode") as String?)?.toIntOrNull() ?: 1
+        versionName = (project.findProperty("wearVersionName") as String?) ?: "1.10.1"
     }
 
     buildTypes {
