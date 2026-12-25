@@ -391,7 +391,7 @@ jobs:
           BUILD_NUMBER: ${{ github.run_number }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEYSTORE_ALIAS: ${{ secrets.ANDROID_KEYSTORE_ALIAS }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
@@ -403,7 +403,7 @@ jobs:
 
           if [ -n "$ANDROID_KEYSTORE_BASE64" ] && \
              [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && \
-             [ -n "$ANDROID_KEYSTORE_ALIAS" ] && \
+             [ -n "$ANDROID_KEY_ALIAS" ] && \
              [ -n "$ANDROID_KEY_PASSWORD" ]; then
             printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
             chmod 600 "$KEYSTORE_PATH"
@@ -412,7 +412,7 @@ jobs:
               "-PwearVersionName=${VERSION}" \
               "-Pandroid.injected.signing.store.file=$KEYSTORE_PATH" \
               "-Pandroid.injected.signing.store.password=$ANDROID_KEYSTORE_PASSWORD" \
-              "-Pandroid.injected.signing.key.alias=$ANDROID_KEYSTORE_ALIAS" \
+              "-Pandroid.injected.signing.key.alias=$ANDROID_KEY_ALIAS" \
               "-Pandroid.injected.signing.key.password=$ANDROID_KEY_PASSWORD"
             printf 'release_signed=true\n' >> "$GITHUB_OUTPUT"
           else
