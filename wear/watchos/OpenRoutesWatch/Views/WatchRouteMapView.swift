@@ -29,62 +29,84 @@ struct WatchRouteMapView: View {
         )
     }
 
+    private func drawTiles(
+        context: inout GraphicsContext,
+        size: CGSize,
+        zoom: Int,
+        scaleFactor: Double,
+        centerWorld: (x: Double, y: Double)
+    ) {
+        guard let entries = tileManifest?.tiles else { return }
+        let tileRenderSize = MercatorProjection.tileSize * scaleFactor
+        let viewport = CGRect(origin: .zero, size: size)
+        for entry in entries where entry.z == zoom {
+            let url = tileDirectory.appendingPathComponent(entry.fileName)
+            guard let image = UIImage(contentsOfFile: url.path) else { continue }
+            let dx = Double(entry.x) * MercatorProjection.tileSize - centerWorld.x
+            let dy = Double(entry.y) * MercatorProjection.tileSize - centerWorld.y
+            let rect = CGRect(
+                x: Double(size.width) * 0.5 + dx * scaleFactor,
+                y: Double(size.height) * 0.5 + dy * scaleFactor,
+                width: tileRenderSize,
+                height: tileRenderSize
+            )
+            guard rect.intersects(viewport) else { continue }
+            context.draw(Image(uiImage: image), in: rect)
+        }
+    }
+
+    private func projectPoint(
+        _ coord: CLLocationCoordinate2D,
+        size: CGSize,
+        zoom: Int,
+        scaleFactor: Double,
+        centerWorld: (x: Double, y: Double)
+    ) -> CGPoint {
+        let pt = MercatorProjection.latLngToWorldPixel(lat: coord.latitude, lng: coord.longitude, zoom: zoom)
+        return CGPoint(
+            x: Double(size.width) * 0.5 + (pt.x - centerWorld.x) * scaleFactor,
+            y: Double(size.height) * 0.5 + (pt.y - centerWorld.y) * scaleFactor
+        )
+    }
+
+    private func drawMap(context: inout GraphicsContext, size: CGSize) {
+        let center = centerCoordinate
+        let z = tileZoom
+        let scaleFactor = pow(2.0, clampedZoom - Double(z))
+        let centerWorld = MercatorProjection.latLngToWorldPixel(lat: center.latitude, lng: center.longitude, zoom: z)
+
+        drawTiles(context: &context, size: size, zoom: z, scaleFactor: scaleFactor, centerWorld: centerWorld)
+
+        let coords = route.coordinates
+        if coords.count >= 2 {
+            var path = Path()
+            path.move(to: projectPoint(coords[0], size: size, zoom: z, scaleFactor: scaleFactor, centerWorld: centerWorld))
+            for coord in coords.dropFirst() {
+                path.addLine(to: projectPoint(coord, size: size, zoom: z, scaleFactor: scaleFactor, centerWorld: centerWorld))
+            }
+            context.stroke(path, with: .color(.green), lineWidth: 3)
+        }
+
+        for wp in route.waypoints {
+            let coord = CLLocationCoordinate2D(latitude: wp.lat, longitude: wp.lng)
+            let pt = projectPoint(coord, size: size, zoom: z, scaleFactor: scaleFactor, centerWorld: centerWorld)
+            let dot = CGRect(x: pt.x - 3, y: pt.y - 3, width: 6, height: 6)
+            context.fill(Path(ellipseIn: dot), with: .color(.orange))
+        }
+
+        if let currentLocation {
+            let pt = projectPoint(currentLocation, size: size, zoom: z, scaleFactor: scaleFactor, centerWorld: centerWorld)
+            let outer = CGRect(x: pt.x - 6, y: pt.y - 6, width: 12, height: 12)
+            let inner = CGRect(x: pt.x - 4, y: pt.y - 4, width: 8, height: 8)
+            context.fill(Path(ellipseIn: outer), with: .color(.white))
+            context.fill(Path(ellipseIn: inner), with: .color(.blue))
+        }
+    }
+
     var body: some View {
         ZStack(alignment: .topLeading) {
             Canvas { context, size in
-                let center = centerCoordinate
-                let z = tileZoom
-                let scaleFactor = pow(2.0, clampedZoom - Double(z))
-                let centerWorld = MercatorProjection.latLngToWorldPixel(lat: center.latitude, lng: center.longitude, zoom: z)
-
-                func toCanvas(_ coord: CLLocationCoordinate2D) -> CGPoint {
-                    let pt = MercatorProjection.latLngToWorldPixel(lat: coord.latitude, lng: coord.longitude, zoom: z)
-                    return CGPoint(
-                        x: size.width / 2.0 + (pt.x - centerWorld.x) * scaleFactor,
-                        y: size.height / 2.0 + (pt.y - centerWorld.y) * scaleFactor
-                    )
-                }
-
-                // Draw synced offline map tiles underneath the route polyline.
-                if let entries = tileManifest?.tiles {
-                    let tileRenderSize = MercatorProjection.tileSize * scaleFactor
-                    for entry in entries where entry.z == z {
-                        let url = tileDirectory.appendingPathComponent(entry.fileName)
-                        guard let image = UIImage(contentsOfFile: url.path) else { continue }
-                        let originX = size.width / 2.0 + (Double(entry.x) * MercatorProjection.tileSize - centerWorld.x) * scaleFactor
-                        let originY = size.height / 2.0 + (Double(entry.y) * MercatorProjection.tileSize - centerWorld.y) * scaleFactor
-                        let rect = CGRect(x: originX, y: originY, width: tileRenderSize, height: tileRenderSize)
-                        guard rect.intersects(CGRect(origin: .zero, size: size)) else { continue }
-                        context.draw(Image(uiImage: image), in: rect)
-                    }
-                }
-
-                // Draw route track line.
-                let coords = route.coordinates
-                if coords.count >= 2 {
-                    var path = Path()
-                    path.move(to: toCanvas(coords[0]))
-                    for coord in coords.dropFirst() {
-                        path.addLine(to: toCanvas(coord))
-                    }
-                    context.stroke(path, with: .color(.green), lineWidth: 3)
-                }
-
-                // Draw waypoint markers.
-                for wp in route.waypoints {
-                    let pt = toCanvas(CLLocationCoordinate2D(latitude: wp.lat, longitude: wp.lng))
-                    let dot = CGRect(x: pt.x - 3, y: pt.y - 3, width: 6, height: 6)
-                    context.fill(Path(ellipseIn: dot), with: .color(.orange))
-                }
-
-                // Draw current location marker.
-                if let currentLocation {
-                    let pt = toCanvas(currentLocation)
-                    let outer = CGRect(x: pt.x - 6, y: pt.y - 6, width: 12, height: 12)
-                    let inner = CGRect(x: pt.x - 4, y: pt.y - 4, width: 8, height: 8)
-                    context.fill(Path(ellipseIn: outer), with: .color(.white))
-                    context.fill(Path(ellipseIn: inner), with: .color(.blue))
-                }
+                drawMap(context: &context, size: size)
             }
             .background(Color.black)
             .focusable(true)
