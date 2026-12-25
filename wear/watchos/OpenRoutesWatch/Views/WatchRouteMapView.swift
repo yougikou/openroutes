@@ -9,7 +9,7 @@ struct WatchRouteMapView: View {
     let currentLocation: CLLocationCoordinate2D?
 
     @State private var crownZoom: Double = 14.5
-    @State private var isFocused = false
+    @FocusState private var isFocused: Bool
 
     private var clampedZoom: Double {
         max(13.0, min(16.0, crownZoom))
