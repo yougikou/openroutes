@@ -161,18 +161,20 @@ export default function RecordScreen({ url, title, routeId }: RecordScreenProps)
     return () => clearInterval(timer);
   }, [hikeState.status]);
 
-  const handleLocateMe = useCallback(async () => {
+  const startLocationWatch = useCallback(async (flyToCurrent: boolean) => {
     try {
       const perm = await Location.requestForegroundPermissionsAsync();
       if (perm.status !== 'granted') {
-        setSnackbar(i18n.t('hike_location_permission_required'));
+        if (flyToCurrent) setSnackbar(i18n.t('hike_location_permission_required'));
         return;
       }
       const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
       if (!mounted.current) return;
       const center: [number, number] = [pos.coords.longitude, pos.coords.latitude];
       setLocation(center);
-      cameraRef.current?.flyTo({ center, zoom: 15, duration: 500 });
+      if (flyToCurrent) {
+        cameraRef.current?.flyTo({ center, zoom: 15, duration: 500 });
+      }
       locationSub.current?.remove();
       const sub = await Location.watchPositionAsync(
         { accuracy: Location.Accuracy.Balanced, distanceInterval: 8, timeInterval: 4000 },
@@ -183,13 +185,19 @@ export default function RecordScreen({ url, title, routeId }: RecordScreenProps)
       if (mounted.current) locationSub.current = sub;
       else sub.remove();
     } catch {
-      if (mounted.current) setSnackbar(i18n.t('map_location_error'));
+      if (mounted.current && flyToCurrent) setSnackbar(i18n.t('map_location_error'));
     }
   }, []);
 
+  const handleLocateMe = useCallback(() => {
+    void startLocationWatch(true);
+  }, [startLocationWatch]);
+
   useEffect(() => {
-    if (!isFollowMode) void handleLocateMe();
-  }, [handleLocateMe, isFollowMode]);
+    // Always watch foreground position so the blue dot appears in both free and follow modes;
+    // only fly to the user automatically when there is no guide route to frame.
+    void startLocationWatch(!isFollowMode);
+  }, [isFollowMode, startLocationWatch]);
 
   const guideBounds = useMemo(() => (guideGeoJson ? extractBounds(guideGeoJson) : null), [guideGeoJson]);
   const initialCamera = useMemo(() => {
@@ -284,8 +292,13 @@ export default function RecordScreen({ url, title, routeId }: RecordScreenProps)
   const liveTrackGeoJson: FeatureCollection = hikeState.points.length >= 2
     ? trackPointsToGeoJson(hikeState.points, i18n.t('hike_recording'))
     : { type: 'FeatureCollection', features: [] };
-  const locationGeoJson: FeatureCollection = location
-    ? { type: 'FeatureCollection', features: [{ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: location } }] }
+  const livePointGeoJson: FeatureCollection | null = hikeState.points.length === 1
+    ? { type: 'FeatureCollection', features: [{ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [hikeState.points[0].lng, hikeState.points[0].lat] } }] }
+    : null;
+  const displayLocation: [number, number] | null = location
+    ?? (lastPoint ? [lastPoint.lng, lastPoint.lat] : null);
+  const locationGeoJson: FeatureCollection = displayLocation
+    ? { type: 'FeatureCollection', features: [{ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: displayLocation } }] }
     : { type: 'FeatureCollection', features: [] };
 
   return (
@@ -316,7 +329,12 @@ export default function RecordScreen({ url, title, routeId }: RecordScreenProps)
             />
           </GeoJSONSource>
         )}
-        {location && (
+        {livePointGeoJson && (
+          <GeoJSONSource id="record-live-point" data={livePointGeoJson}>
+            <Layer id="record-live-start-dot" type="circle" paint={{ 'circle-radius': 5, 'circle-color': '#e53935', 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2 }} />
+          </GeoJSONSource>
+        )}
+        {displayLocation && (
           <GeoJSONSource id="record-location" data={locationGeoJson}>
             <Layer id="record-location-dot" type="circle" paint={{ 'circle-radius': 7, 'circle-color': '#4285F4', 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 3 }} />
           </GeoJSONSource>
@@ -329,7 +347,18 @@ export default function RecordScreen({ url, title, routeId }: RecordScreenProps)
           {isFollowMode ? `${i18n.t('record_follow_route')} · ${title || i18n.t('route_label')}` : i18n.t('record_free_mode')}
         </Text>
       </Surface>
-      <FAB icon="crosshairs-gps" size="small" style={[styles.locateFab, { top: insets.top + 12, backgroundColor: theme.colors.surface }]} onPress={() => void handleLocateMe()} accessibilityLabel={i18n.t('map_locate_me')} />
+      <View style={[styles.rightFabs, { top: insets.top + 12 }]}>
+        <FAB icon="crosshairs-gps" size="small" style={{ backgroundColor: theme.colors.surface }} onPress={handleLocateMe} accessibilityLabel={i18n.t('map_locate_me')} />
+        {guideBounds && (
+          <FAB
+            icon="fit-to-screen-outline"
+            size="small"
+            style={{ backgroundColor: theme.colors.surface }}
+            onPress={() => cameraRef.current?.fitBounds(guideBounds, { padding: { top: insets.top + 80, right: 40, bottom: 260, left: 40 }, duration: 400 })}
+            accessibilityLabel={i18n.t('record_fit_route')}
+          />
+        )}
+      </View>
 
       <Surface style={[styles.panel, { bottom: Math.max(16, insets.bottom + 12), backgroundColor: theme.colors.surface }]} elevation={4}>
         {hikeState.isOffRoute && (
@@ -337,6 +366,22 @@ export default function RecordScreen({ url, title, routeId }: RecordScreenProps)
             {i18n.t('hike_off_route', { distance: Math.round(hikeState.offRouteDistanceM ?? 0) })}
           </Chip>
         )}
+        <View style={styles.legendRow}>
+          {guideGeoJson && (
+            <View style={styles.legendItem}>
+              <View style={[styles.legendLine, { backgroundColor: theme.colors.primary }]} />
+              <Text variant="labelSmall" style={{ color: theme.colors.onSurfaceVariant }}>{i18n.t('record_legend_guide')}</Text>
+            </View>
+          )}
+          <View style={styles.legendItem}>
+            <View style={[styles.legendLine, { backgroundColor: '#e53935' }]} />
+            <Text variant="labelSmall" style={{ color: theme.colors.onSurfaceVariant }}>{i18n.t('record_legend_track')}</Text>
+          </View>
+          <View style={styles.legendItem}>
+            <View style={styles.legendDot} />
+            <Text variant="labelSmall" style={{ color: theme.colors.onSurfaceVariant }}>{i18n.t('record_legend_me')}</Text>
+          </View>
+        </View>
         <View style={styles.metricsRow}>
           <View style={styles.metric}>
             <Text variant="labelSmall" style={{ color: theme.colors.onSurfaceVariant }}>{i18n.t('record_duration')}</Text>
@@ -384,9 +429,13 @@ export default function RecordScreen({ url, title, routeId }: RecordScreenProps)
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#e9edf0' },
   backFab: { position: 'absolute', left: 14, zIndex: 10 },
-  locateFab: { position: 'absolute', right: 14, zIndex: 10 },
+  rightFabs: { position: 'absolute', right: 14, gap: 8, zIndex: 10 },
   modeBadge: { position: 'absolute', left: 66, right: 66, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8, alignItems: 'center', zIndex: 9 },
   panel: { position: 'absolute', left: 12, right: 12, borderRadius: 18, padding: 14, gap: 10, zIndex: 10 },
+  legendRow: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', flexWrap: 'wrap', gap: 14 },
+  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  legendLine: { width: 18, height: 4, borderRadius: 2 },
+  legendDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: '#4285F4', borderWidth: 2, borderColor: '#ffffff' },
   metricsRow: { flexDirection: 'row', justifyContent: 'space-between', gap: 8 },
   metric: { flex: 1, alignItems: 'center' },
   metricValue: { fontWeight: '700' },
