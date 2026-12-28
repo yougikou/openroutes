@@ -14,6 +14,7 @@ import { spacing } from '../designTokens';
 import { convertBlobUrlToRawUrl } from '../../utils/url';
 import { computeBoundsCamera } from '../../utils/mapBounds';
 import { computeOfflineTilesForRoute, getOfflineMaps, getOfflineRouteGeoJson, inspectCachedTiles, saveOfflineRouteGeoJson } from '../../utils/offlineMapUtils';
+import { getRecordedTrackGeoJson } from '../../utils/recordedTrackStore';
 import { cacheOfflineTileFromUrl } from '../../utils/offlineTileStore.native';
 import { findNearestMissingTile, summarizeOfflineLevels, tileBoundsLatLng, tileCacheKey } from '../../utils/offlineTileCoverage';
 import type { OfflineLevelProgress, OfflineTile } from '../../utils/offlineTileCoverage';
@@ -34,6 +35,7 @@ export interface MapScreenProps {
   source?: string;
   standalone?: string;
   routeId?: string;
+  trackId?: string;
   mode?: string;
 }
 
@@ -146,7 +148,7 @@ const formatDefaultTitle = (title: string) => {
   return `${title} ${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
 };
 
-const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, routeId, mode }) => {
+const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, routeId, trackId, mode }) => {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const router = useRouter();
@@ -204,7 +206,12 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
       setIsOfflineFallback(false);
       hasFitted.current = false;
       let data: unknown = null;
-      if (source === 'offline' && validRouteId) data = await getOfflineRouteGeoJson(numericRouteId);
+      if (source === 'recorded' && trackId) {
+        data = await getRecordedTrackGeoJson(trackId);
+        if (!data) throw new Error('Saved track not found');
+      } else if (source === 'offline' && validRouteId) {
+        data = await getOfflineRouteGeoJson(numericRouteId);
+      }
       if (!data) {
         try {
           if (!url) throw new Error('Missing route URL');
@@ -232,7 +239,7 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
       }
     });
     return () => { cancelled = true; };
-  }, [numericRouteId, routeId, source, url, validRouteId]);
+  }, [numericRouteId, routeId, source, trackId, url, validRouteId]);
 
   const routeBounds = useMemo(() => geoJsonData ? getRouteBounds(geoJsonData) : null, [geoJsonData]);
   const captureActive = captureRequested && Boolean(geoJsonData && routeBounds);

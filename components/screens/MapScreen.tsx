@@ -8,6 +8,7 @@ import i18n from '../i18n/i18n';
 import { radii, spacing } from '../designTokens';
 import { convertBlobUrlToRawUrl } from '../../utils/url';
 import { computeOfflineTilesForRoute, getOfflineRouteGeoJson, inspectCachedTiles, saveOfflineMap } from '../../utils/offlineMapUtils';
+import { getRecordedTrackGeoJson } from '../../utils/recordedTrackStore';
 import { findNearestMissingTile, summarizeOfflineLevels, tileBoundsLatLng, tileCacheKey } from '../../utils/offlineTileCoverage';
 import type { OfflineLevelProgress, OfflineTile } from '../../utils/offlineTileCoverage';
 import { getCachedRouteDetail, cacheRouteDetail } from '../../utils/RouteCache';
@@ -341,10 +342,11 @@ interface MapScreenProps {
   source?: string;
   standalone?: string;
   routeId?: string;
+  trackId?: string;
   mode?: string;
 }
 
-const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, routeId, mode }) => {
+const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, routeId, trackId, mode }) => {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const router = useRouter();
@@ -435,8 +437,15 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
       const readLocal = () => getOfflineRouteGeoJson(Number(routeId));
       try {
         let usedOfflineFallback = false;
-        let data = source === 'offline' && routeId ? await readLocal() : null;
-        if (data) usedOfflineFallback = true;
+        let data = source === 'recorded' && trackId
+          ? await getRecordedTrackGeoJson(trackId)
+          : source === 'offline' && routeId
+            ? await readLocal()
+            : null;
+        if (source === 'recorded' && trackId && !data) {
+          throw new Error('Saved track not found');
+        }
+        if (data && source === 'offline') usedOfflineFallback = true;
         if (!data) {
           try {
             if (!url) throw new Error('Missing route URL');
@@ -467,7 +476,7 @@ const MapScreen: React.FC<MapScreenProps> = ({ url, title, source, standalone, r
     };
     void fetchData();
     return () => { cancelled = true; };
-  }, [url, routeId, source, attempt]);
+  }, [url, routeId, trackId, source, attempt]);
 
   const captureActive = captureRequested && !!geoJsonData;
   React.useLayoutEffect(() => {

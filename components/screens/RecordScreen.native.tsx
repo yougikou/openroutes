@@ -13,9 +13,7 @@ import { getOfflineRouteGeoJson } from '../../utils/offlineMapUtils';
 import { computeBoundsCamera } from '../../utils/mapBounds';
 import { buildWearRoutePayload, computeOffRouteStatus } from '../../shared/wearProtocol';
 import type { WearRoutePayload } from '../../shared/wearProtocol';
-import { buildStandardGpx } from '../../utils/gpxExport';
-import { createRouteFilename } from '../../utils/routeFilename';
-import { downloadFile } from '../../utils/FileHelper';
+import { saveRecordedTrack } from '../../utils/recordedTrackStore';
 import {
   loadHikeRecorderState,
   pauseHikeRecording,
@@ -101,6 +99,7 @@ export default function RecordScreen({ url, title, routeId }: RecordScreenProps)
   const [nowMs, setNowMs] = useState(Date.now());
   const [busy, setBusy] = useState(false);
   const [snackbar, setSnackbar] = useState('');
+  const [savedSnackbarVisible, setSavedSnackbarVisible] = useState(false);
 
   useEffect(() => {
     mounted.current = true;
@@ -250,7 +249,7 @@ export default function RecordScreen({ url, title, routeId }: RecordScreenProps)
     }
   };
 
-  const handleStopAndExport = async () => {
+  const handleStopAndSave = async () => {
     if (busy) return;
     setBusy(true);
     try {
@@ -260,11 +259,15 @@ export default function RecordScreen({ url, title, routeId }: RecordScreenProps)
         setSnackbar(i18n.t('hike_export_minimum_points'));
         return;
       }
-      const exportTitle = `${title || i18n.t('hike_recording')} ${new Date().toLocaleDateString()}`;
-      const geojson = trackPointsToGeoJson(points, exportTitle);
-      const gpx = buildStandardGpx(geojson, { title: exportTitle });
-      await downloadFile(gpx, createRouteFilename(validRouteId ? numericRouteId : 0, exportTitle, 'gpx'), 'application/gpx+xml');
-      setSnackbar(i18n.t('hike_exported'));
+      const saveTitle = `${title || i18n.t('hike_recording')} ${new Date().toLocaleDateString()}`;
+      await saveRecordedTrack({
+        title: saveTitle,
+        points,
+        durationMs: elapsedMs,
+        ...(validRouteId ? { referenceRouteId: numericRouteId } : {}),
+        ...(title ? { referenceRouteTitle: title } : {}),
+      });
+      setSavedSnackbarVisible(true);
     } catch (err) {
       setSnackbar(err instanceof Error ? err.message : i18n.t('detail_export_error'));
     } finally {
@@ -414,13 +417,27 @@ export default function RecordScreen({ url, title, routeId }: RecordScreenProps)
             <Button style={{ flex: 1 }} mode="outlined" icon={hikeState.status === 'recording' ? 'pause' : 'play'} loading={busy} disabled={busy} onPress={() => void handlePauseResume()}>
               {hikeState.status === 'recording' ? i18n.t('hike_pause') : i18n.t('hike_resume')}
             </Button>
-            <Button style={{ flex: 1 }} mode="contained" icon="stop" disabled={busy} onPress={() => void handleStopAndExport()}>
+            <Button style={{ flex: 1 }} mode="contained" icon="stop" disabled={busy} onPress={() => void handleStopAndSave()}>
               {i18n.t('hike_stop')}
             </Button>
           </View>
         )}
       </Surface>
 
+      <Snackbar
+        visible={savedSnackbarVisible}
+        onDismiss={() => setSavedSnackbarVisible(false)}
+        duration={6000}
+        action={{
+          label: i18n.t('record_view_offline_data'),
+          onPress: () => {
+            setSavedSnackbarVisible(false);
+            router.push({ pathname: '/app/(tabs)/offline', params: { tab: 'tracks' } });
+          },
+        }}
+      >
+        {i18n.t('record_saved_offline')}
+      </Snackbar>
       {snackbar ? <Snackbar visible onDismiss={() => setSnackbar('')}>{snackbar}</Snackbar> : null}
     </View>
   );

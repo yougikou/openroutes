@@ -35,9 +35,24 @@ const publicState = (record: StoredWebHikeRecord): HikeRecorderState => ({
   isOffRoute: record.isOffRoute,
 });
 
+interface WakeLockSentinelLike {
+  released?: boolean;
+  release: () => Promise<void>;
+  addEventListener?: (type: 'release', listener: () => void) => void;
+  removeEventListener?: (type: 'release', listener: () => void) => void;
+}
+
 let watchId: number | null = null;
-let wakeLockSentinel: { release: () => Promise<void> } | null = null;
+let wakeLockSentinel: WakeLockSentinelLike | null = null;
+let wakeLockReleaseListener: (() => void) | null = null;
+let visibilityListenerAttached = false;
 let activeRecord: StoredWebHikeRecord | null = null;
+const wakeLockSubscribers = new Set<(active: boolean) => void>();
+
+const notifyWakeLockSubscribers = (): void => {
+  const active = Boolean(wakeLockSentinel && !wakeLockSentinel.released);
+  wakeLockSubscribers.forEach((listener) => listener(active));
+};
 
 const readRecord = async (): Promise<StoredWebHikeRecord> => {
   if (activeRecord) return activeRecord;
@@ -70,28 +85,95 @@ const writeRecord = async (record: StoredWebHikeRecord): Promise<void> => {
   }
 };
 
-const requestWakeLock = async (): Promise<void> => {
-  if (typeof navigator === 'undefined') return;
+const handleVisibilityChange = (): void => {
+  if (typeof document === 'undefined' || document.visibilityState !== 'visible') return;
+  void (async () => {
+    const record = await readRecord();
+    if (record.status === 'recording') {
+      await requestWakeLock();
+    }
+  })();
+};
+
+const attachVisibilityListener = (): void => {
+  if (visibilityListenerAttached || typeof document === 'undefined') return;
+  document.addEventListener('visibilitychange', handleVisibilityChange);
+  visibilityListenerAttached = true;
+};
+
+const detachVisibilityListener = (): void => {
+  if (!visibilityListenerAttached || typeof document === 'undefined') return;
+  document.removeEventListener('visibilitychange', handleVisibilityChange);
+  visibilityListenerAttached = false;
+};
+
+const requestWakeLock = async (): Promise<boolean> => {
+  if (typeof navigator === 'undefined') return false;
   const nav = navigator as Navigator & {
-    wakeLock?: { request: (type: 'screen') => Promise<{ release: () => Promise<void> }> };
+    wakeLock?: { request: (type: 'screen') => Promise<WakeLockSentinelLike> };
   };
-  if (!nav.wakeLock) return;
+  if (!nav.wakeLock) {
+    notifyWakeLockSubscribers();
+    return false;
+  }
+  if (wakeLockSentinel && !wakeLockSentinel.released) {
+    notifyWakeLockSubscribers();
+    return true;
+  }
   try {
-    wakeLockSentinel = await nav.wakeLock.request('screen');
+    const sentinel = await nav.wakeLock.request('screen');
+    const onRelease = () => {
+      if (wakeLockSentinel === sentinel) {
+        wakeLockSentinel = null;
+        wakeLockReleaseListener = null;
+        notifyWakeLockSubscribers();
+      }
+    };
+    wakeLockSentinel = sentinel;
+    wakeLockReleaseListener = onRelease;
+    sentinel.addEventListener?.('release', onRelease);
+    notifyWakeLockSubscribers();
+    return true;
   } catch {
     // Wake Lock may be rejected by browser power policies or non-visible tabs.
+    notifyWakeLockSubscribers();
+    return false;
   }
 };
 
 const releaseWakeLock = async (): Promise<void> => {
-  if (!wakeLockSentinel) return;
-  try {
-    await wakeLockSentinel.release();
-  } catch {
-    // Ignore release errors when the document is already hidden.
-  } finally {
-    wakeLockSentinel = null;
+  const sentinel = wakeLockSentinel;
+  const listener = wakeLockReleaseListener;
+  wakeLockSentinel = null;
+  wakeLockReleaseListener = null;
+  if (sentinel) {
+    if (listener) sentinel.removeEventListener?.('release', listener);
+    try {
+      await sentinel.release();
+    } catch {
+      // Ignore release errors when the document is already hidden.
+    }
   }
+  notifyWakeLockSubscribers();
+};
+
+export const isScreenWakeLockSupported = (): boolean =>
+  typeof navigator !== 'undefined' && 'wakeLock' in navigator;
+
+export const isScreenWakeLockActive = (): boolean =>
+  Boolean(wakeLockSentinel && !wakeLockSentinel.released);
+
+export const subscribeScreenWakeLock = (listener: (active: boolean) => void): (() => void) => {
+  wakeLockSubscribers.add(listener);
+  listener(isScreenWakeLockActive());
+  return () => {
+    wakeLockSubscribers.delete(listener);
+  };
+};
+
+export const ensureScreenWakeLock = async (): Promise<boolean> => {
+  attachVisibilityListener();
+  return requestWakeLock();
 };
 
 const stopWatch = (): void => {
@@ -160,6 +242,8 @@ export const startHikeRecording = async (activeRoutePayload?: WearRoutePayload |
   }
   const existing = await readRecord();
   if (existing.status === 'recording') {
+    attachVisibilityListener();
+    await requestWakeLock();
     if (watchId === null) startWatch();
     return publicState(existing);
   }
@@ -173,6 +257,7 @@ export const startHikeRecording = async (activeRoutePayload?: WearRoutePayload |
     activeRoutePayload: activeRoutePayload ?? null,
   };
   await writeRecord(record);
+  attachVisibilityListener();
   await requestWakeLock();
   startWatch();
   return publicState(record);
@@ -182,6 +267,7 @@ export const pauseHikeRecording = async (): Promise<HikeRecorderState> => {
   const record = await readRecord();
   if (record.status !== 'recording') return publicState(record);
   stopWatch();
+  detachVisibilityListener();
   await releaseWakeLock();
   const paused: StoredWebHikeRecord = { ...record, status: 'paused', pausedAtMs: Date.now() };
   await writeRecord(paused);
@@ -200,6 +286,7 @@ export const resumeHikeRecording = async (): Promise<HikeRecorderState> => {
     backgroundLocationGranted: false,
   };
   await writeRecord(resumed);
+  attachVisibilityListener();
   await requestWakeLock();
   startWatch();
   return publicState(resumed);
@@ -207,6 +294,7 @@ export const resumeHikeRecording = async (): Promise<HikeRecorderState> => {
 
 export const stopHikeRecording = async (): Promise<TrackPoint[]> => {
   stopWatch();
+  detachVisibilityListener();
   await releaseWakeLock();
   const record = await readRecord();
   await writeRecord({
@@ -223,6 +311,7 @@ export const stopHikeRecording = async (): Promise<TrackPoint[]> => {
 
 export const clearHikeRecorderState = async (): Promise<void> => {
   stopWatch();
+  detachVisibilityListener();
   await releaseWakeLock();
   activeRecord = null;
   await AsyncStorage.removeItem(STORAGE_KEY);

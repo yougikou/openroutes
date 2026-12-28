@@ -10,19 +10,20 @@ import { convertBlobUrlToRawUrl } from '../../utils/url';
 import { getOfflineRouteGeoJson } from '../../utils/offlineMapUtils';
 import { buildWearRoutePayload, computeOffRouteStatus } from '../../shared/wearProtocol';
 import type { WearRoutePayload } from '../../shared/wearProtocol';
-import { buildStandardGpx } from '../../utils/gpxExport';
-import { createRouteFilename } from '../../utils/routeFilename';
-import { downloadFile } from '../../utils/FileHelper';
+import { saveRecordedTrack } from '../../utils/recordedTrackStore';
 import {
+  ensureScreenWakeLock,
   isHikeRecorderSupported,
+  isScreenWakeLockSupported,
   loadHikeRecorderState,
   pauseHikeRecording,
   resumeHikeRecording,
   startHikeRecording,
   stopHikeRecording,
+  subscribeScreenWakeLock,
 } from '../../utils/hikeRecorder.web';
 import type { HikeRecorderState } from '../../utils/hikeRecorder';
-import { summarizeHikeTrack, trackPointsToGeoJson } from '../../utils/hikeTracking';
+import { summarizeHikeTrack } from '../../utils/hikeTracking';
 
 const LEAFLET_CSS_HREF = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
 const DEFAULT_CENTER: [number, number] = [35.6895, 139.6917];
@@ -125,6 +126,9 @@ export default function RecordScreen({ url, title, routeId }: RecordScreenProps)
   const [guidePayload, setGuidePayload] = useState<WearRoutePayload | null>(null);
   const [previewLocation, setPreviewLocation] = useState<PreviewLocation | null>(null);
   const [showWebWarning, setShowWebWarning] = useState(true);
+  const [dimMode, setDimMode] = useState(false);
+  const [wakeLockActive, setWakeLockActive] = useState(false);
+  const [savedSnackbarVisible, setSavedSnackbarVisible] = useState(false);
   const [hikeState, setHikeState] = useState<HikeRecorderState>({
     status: 'idle',
     startedAtMs: null,
@@ -227,6 +231,17 @@ export default function RecordScreen({ url, title, routeId }: RecordScreenProps)
     return () => clearInterval(timer);
   }, [hikeState.status]);
 
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    return subscribeScreenWakeLock(setWakeLockActive);
+  }, []);
+
+  useEffect(() => {
+    if (Platform.OS === 'web' && hikeState.status === 'recording') {
+      void ensureScreenWakeLock();
+    }
+  }, [hikeState.status]);
+
   const guideBounds = useMemo(() => (guideGeoJson ? extractLatLngBounds(guideGeoJson) : null), [guideGeoJson]);
   const lastPoint = hikeState.points[hikeState.points.length - 1];
   const displayLocation: PreviewLocation | null = previewLocation
@@ -310,25 +325,44 @@ export default function RecordScreen({ url, title, routeId }: RecordScreenProps)
     }
   };
 
-  const handleStopAndExport = async () => {
+  const handleStopAndSave = async () => {
     if (busy) return;
     setBusy(true);
     try {
       const points = await stopHikeRecording();
+      setDimMode(false);
       setHikeState(await loadHikeRecorderState());
       if (points.length < 2) {
         setSnackbar(i18n.t('hike_export_minimum_points'));
         return;
       }
-      const exportTitle = `${title || i18n.t('hike_recording')} ${new Date().toLocaleDateString()}`;
-      const geojson = trackPointsToGeoJson(points, exportTitle);
-      const gpx = buildStandardGpx(geojson, { title: exportTitle });
-      await downloadFile(gpx, createRouteFilename(validRouteId ? numericRouteId : 0, exportTitle, 'gpx'), 'application/gpx+xml');
-      setSnackbar(i18n.t('hike_exported'));
+      const saveTitle = `${title || i18n.t('hike_recording')} ${new Date().toLocaleDateString()}`;
+      await saveRecordedTrack({
+        title: saveTitle,
+        points,
+        durationMs: elapsedMs,
+        ...(validRouteId ? { referenceRouteId: numericRouteId } : {}),
+        ...(title ? { referenceRouteTitle: title } : {}),
+      });
+      setSavedSnackbarVisible(true);
     } catch (err) {
       setSnackbar(err instanceof Error ? err.message : i18n.t('detail_export_error'));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleEnterDimMode = () => {
+    setDimMode(true);
+    if (hikeState.status === 'recording') {
+      void ensureScreenWakeLock();
+    }
+  };
+
+  const handleRetryWakeLock = async () => {
+    const ok = await ensureScreenWakeLock();
+    if (!ok) {
+      setSnackbar(i18n.t('record_wakelock_inactive'));
     }
   };
 
@@ -500,6 +534,27 @@ export default function RecordScreen({ url, title, routeId }: RecordScreenProps)
           </Chip>
         )}
 
+        {hikeState.status === 'recording' && (
+          <View style={styles.webStatusRow}>
+            <Chip
+              compact
+              icon={wakeLockActive ? 'white-balance-sunny' : 'sleep'}
+              style={[styles.wakeChip, { backgroundColor: wakeLockActive ? theme.colors.primaryContainer : theme.colors.tertiaryContainer }]}
+              textStyle={{ color: wakeLockActive ? theme.colors.onPrimaryContainer : theme.colors.onTertiaryContainer, fontSize: 12 }}
+              onPress={wakeLockActive || !isScreenWakeLockSupported() ? undefined : () => { void handleRetryWakeLock(); }}
+            >
+              {wakeLockActive
+                ? i18n.t('record_wakelock_active')
+                : isScreenWakeLockSupported()
+                  ? `${i18n.t('record_wakelock_inactive')} · ${i18n.t('record_wakelock_retry')}`
+                  : i18n.t('record_wakelock_inactive')}
+            </Chip>
+            <Button compact mode="contained-tonal" icon="weather-night" onPress={handleEnterDimMode}>
+              {i18n.t('record_dim_mode')}
+            </Button>
+          </View>
+        )}
+
         <View style={styles.legendRow}>
           {guideGeoJson && (
             <View style={styles.legendItem}>
@@ -564,7 +619,7 @@ export default function RecordScreen({ url, title, routeId }: RecordScreenProps)
             >
               {hikeState.status === 'recording' ? i18n.t('hike_pause') : i18n.t('hike_resume')}
             </Button>
-            <Button style={{ flex: 1 }} mode="contained" icon="stop" disabled={busy} onPress={() => void handleStopAndExport()}>
+            <Button style={{ flex: 1 }} mode="contained" icon="stop" disabled={busy} onPress={() => void handleStopAndSave()}>
               {i18n.t('hike_stop')}
             </Button>
           </View>
@@ -572,6 +627,70 @@ export default function RecordScreen({ url, title, routeId }: RecordScreenProps)
         </Surface>
       </View>
 
+      {/* Pure black OLED power-saving overlay for Web active recording */}
+      {dimMode && (
+        <View style={styles.dimOverlay}>
+          <View style={styles.dimContent}>
+            <Text variant="labelSmall" style={styles.dimMuted}>
+              {wakeLockActive ? i18n.t('record_wakelock_active') : i18n.t('record_wakelock_inactive')}
+            </Text>
+            {hikeState.isOffRoute && (
+              <Text variant="titleMedium" style={styles.dimAlert}>
+                {i18n.t('hike_off_route', { distance: Math.round(hikeState.offRouteDistanceM ?? 0) })}
+              </Text>
+            )}
+            <Text variant="displayMedium" style={styles.dimPrimary}>
+              {formatDuration(elapsedMs)}
+            </Text>
+            <View style={styles.dimMetricsRow}>
+              <View style={styles.metric}>
+                <Text variant="labelSmall" style={styles.dimMuted}>{i18n.t('record_distance')}</Text>
+                <Text variant="headlineSmall" style={styles.dimSecondary}>{formatDistance(summary.distanceM)}</Text>
+              </View>
+              <View style={styles.metric}>
+                <Text variant="labelSmall" style={styles.dimMuted}>{i18n.t('record_ascent')}</Text>
+                <Text variant="headlineSmall" style={styles.dimSecondary}>+{Math.round(summary.elevationGainM)} m</Text>
+              </View>
+              {remainingM !== null && (
+                <View style={styles.metric}>
+                  <Text variant="labelSmall" style={styles.dimMuted}>{i18n.t('record_remaining')}</Text>
+                  <Text variant="headlineSmall" style={styles.dimSecondary}>{formatDistance(remainingM)}</Text>
+                </View>
+              )}
+            </View>
+            <Text variant="labelSmall" style={styles.dimMuted}>
+              {i18n.t('hike_points', { count: summary.pointCount })}
+            </Text>
+            <Text variant="bodySmall" style={styles.dimHint}>
+              {i18n.t('record_dim_hint')}
+            </Text>
+          </View>
+          <Button
+            mode="outlined"
+            icon="weather-sunny"
+            textColor="#9CA3AF"
+            style={styles.dimExitButton}
+            onPress={() => setDimMode(false)}
+          >
+            {i18n.t('record_dim_exit')}
+          </Button>
+        </View>
+      )}
+
+      <Snackbar
+        visible={savedSnackbarVisible}
+        onDismiss={() => setSavedSnackbarVisible(false)}
+        duration={6000}
+        action={{
+          label: i18n.t('record_view_offline_data'),
+          onPress: () => {
+            setSavedSnackbarVisible(false);
+            router.push({ pathname: '/app/(tabs)/offline', params: { tab: 'tracks' } });
+          },
+        }}
+      >
+        {i18n.t('record_saved_offline')}
+      </Snackbar>
       {snackbar ? <Snackbar visible onDismiss={() => setSnackbar('')}>{snackbar}</Snackbar> : null}
     </View>
   );
@@ -619,6 +738,47 @@ const styles = StyleSheet.create({
     padding: 14,
     gap: 10,
   },
+  webStatusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  wakeChip: { borderRadius: 999 },
+  dimOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: '#000000',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 24,
+    paddingVertical: 56,
+    zIndex: 2000,
+  },
+  dimContent: {
+    flex: 1,
+    width: '100%',
+    maxWidth: 420,
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 20,
+  },
+  dimMetricsRow: {
+    width: '100%',
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+    gap: 12,
+  },
+  dimPrimary: { color: '#9CA3AF', fontWeight: '600', fontVariant: ['tabular-nums'] },
+  dimSecondary: { color: '#808896', fontWeight: '600' },
+  dimMuted: { color: '#525866' },
+  dimHint: { color: '#4B5563', textAlign: 'center', marginTop: 12 },
+  dimAlert: { color: '#FF8A65', fontWeight: '700' },
+  dimExitButton: { borderColor: '#374151', borderRadius: 999 },
   legendRow: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', flexWrap: 'wrap', gap: 14 },
   legendItem: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   legendLine: { width: 18, height: 4, borderRadius: 2 },

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useRoute } from '@react-navigation/native';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { StyleSheet, View, ScrollView, Alert, Platform, Pressable, useWindowDimensions, KeyboardAvoidingView, BackHandler } from 'react-native';
 import { Image } from 'expo-image';
 import * as DocumentPicker from 'expo-document-picker';
@@ -19,6 +19,8 @@ import { extractRecordDate, extractGpxMetadataDate, calculateDistance, calculate
 import Redirector from "../Redirector";
 import { DOMParser } from '@xmldom/xmldom';
 import { downloadFile } from '../../utils/FileHelper';
+import { buildStandardGpx } from '../../utils/gpxExport';
+import { getRecordedTrackGeoJson, listRecordedTracks } from '../../utils/recordedTrackStore';
 import {
   COVER_COMPRESSION_STEPS,
   DEFAULT_COVER_TARGET_BYTES,
@@ -77,6 +79,8 @@ const initialRouteData: RouteData = {
 
 export default function ShareScreen() {
   const router = useRouter();
+  const { trackId } = useLocalSearchParams<{ trackId?: string }>();
+  const loadedTrackIdRef = useRef<string | null>(null);
   const theme = useTheme();
   const { width } = useWindowDimensions();
   const isDesktop = width >= layout.desktop;
@@ -400,6 +404,11 @@ export default function ShareScreen() {
         mimeType = 'application/vnd.google-earth.kml+xml';
         fileExtension = 'kml';
         break;
+      case 'gpx':
+        data = buildStandardGpx(routeData.geojsonData, { title: routeData.name || routeData.originFileName });
+        mimeType = 'application/gpx+xml';
+        fileExtension = 'gpx';
+        break;
       default:
         return;
     }
@@ -518,6 +527,60 @@ export default function ShareScreen() {
     fetchToken();
   }, [route]);
 
+  useEffect(() => {
+    if (!trackId || loadedTrackIdRef.current === trackId) return;
+    let cancelled = false;
+    const importSavedTrack = async () => {
+      try {
+        const [geojson, tracks] = await Promise.all([
+          getRecordedTrackGeoJson(trackId),
+          listRecordedTracks(),
+        ]);
+        if (cancelled) return;
+        if (!geojson) {
+          onToggleSnackBar(i18n.t('share_file_parse_failed'));
+          return;
+        }
+        const meta = tracks.find((item) => item.id === trackId);
+        const fixedData = validateAndFixGeoJson(geojson);
+        if (!fixedData.features.some(({ geometry }) =>
+          geometry.type === 'LineString' || geometry.type === 'MultiLineString')) {
+          onToggleSnackBar(i18n.t('share_file_no_track'));
+          return;
+        }
+        const baseName = meta?.title || i18n.t('hike_recording');
+        const recordDate = extractRecordDate(fixedData) ?? (meta ? new Date(meta.recordedAtMs) : new Date());
+        const distance = calculateDistance(fixedData);
+        const recordedDuration = calculateDuration(fixedData)
+          ?? (meta && meta.durationMs > 0 ? Number((meta.durationMs / 3_600_000).toFixed(2)) : null);
+        const duration = recordedDuration ?? estimateDurationFromDistance(distance, null);
+        const { start_point, end_point } = getStartEndPoint(fixedData);
+        const sizeBytes = meta?.sizeBytes ?? new TextEncoder().encode(JSON.stringify(fixedData)).byteLength;
+
+        loadedTrackIdRef.current = trackId;
+        setRouteData({
+          ...initialRouteData,
+          name: baseName,
+          originFileName: baseName,
+          fileInfo: `Local track · ${(sizeBytes / 1000).toFixed(1)} kb`,
+          date: recordDate,
+          distance_km: distance > 0 ? distance : null,
+          duration_hour: duration,
+          durationSource: recordedDuration === null ? 'estimated' : 'recorded',
+          geojsonData: fixedData,
+          start_point,
+          end_point,
+        });
+        onToggleSnackBar(i18n.t('share_track_loaded'));
+      } catch (err) {
+        console.warn('Could not load saved track into ShareScreen:', err);
+        if (!cancelled) onToggleSnackBar(i18n.t('share_file_parse_failed'));
+      }
+    };
+    void importSavedTrack();
+    return () => { cancelled = true; };
+  }, [trackId]);
+
   useEffect(() => () => {
     importSeqRef.current += 1;
     isImportingRef.current = false;
@@ -548,6 +611,7 @@ export default function ShareScreen() {
                 visible={menuVisible}
                 onDismiss={closeMenu}
                 anchor={<Appbar.Action icon="file-download-outline" onPress={openMenu} />}>
+                <Menu.Item onPress={() => handleDownload('gpx')} title={i18n.t('share_download_gpxfile')} />
                 <Menu.Item onPress={() => handleDownload('geojson')} title={i18n.t('share_download_geojsonfile')} />
                 <Menu.Item onPress={() => handleDownload('kml')} title={i18n.t('share_download_kmlfile')} />
               </Menu>
